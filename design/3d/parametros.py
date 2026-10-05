@@ -229,7 +229,7 @@ FUERZA_SACAR_MAX = 3.0           # N: sacar el puck sosteniendo el dock, sin tir
 # variantes para elegir mirando png/variantes.png: cambiá ESTILO y corré
 # generar.py. Lo mecánico (cuna, holguras, placa con imanes y pogos, sensor,
 # USB-C, lastre, base) es igual en todas; sólo cambia el volumen de afuera.
-ESTILO = "actual"
+ESTILO = "A"
 ESTILOS = ("actual", "A", "B", "C")
 # Cada variante es un dibujo de píxeles en el plano de la pantalla, o sea como
 # lo ves vos (de frente, desde 30° arriba), con la pantalla en el medio:

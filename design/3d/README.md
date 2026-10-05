@@ -42,7 +42,7 @@ La vista "como lo ves vos" de `png/conjunto.png` es la de quien está sentado fr
 
 ## Cómo se ve: tres variantes para elegir
 
-El dock de hoy (`ESTILO = "actual"`) anda, pero de frente parece un bloque y no el cangrejo. Las variantes A, B y C se leen como Clawd, el sprite `CLAWD` de `studio/js/pixel.js`: un cuerpo ancho, las pinzas a los costados y cuatro patitas finas en dos pares, con un hueco al medio. Los ojos los sigue poniendo la pantalla.
+**El dock que va es la variante A** (`ESTILO = "A"`, elegida el 5 de octubre de 2026): los STL, los 3MF y los PNG de la carpeta salen con ella. El primer dock (`ESTILO = "actual"`) anda, pero de frente parece un bloque y no el cangrejo. Las variantes A, B y C se leen como Clawd, el sprite `CLAWD` de `studio/js/pixel.js`: un cuerpo ancho, las pinzas a los costados y cuatro patitas finas en dos pares, con un hueco al medio. Los ojos los sigue poniendo la pantalla.
 
 ![Las tres variantes y el dock de hoy, de frente, en la misma escala](png/variantes.png)
 
@@ -79,7 +79,7 @@ Como en el dock de hoy, todo el frente queda 1 mm detrás de la pantalla (`FRENT
 **Cómo elegir una:**
 
 1. Mirá [`png/variantes.png`](png/variantes.png) (las tres y el dock de hoy, de frente, en la misma escala) y la lámina de cada una. Para verla en 3D, abrí `stl/variantes/dock_cuerpo_A.stl` (o `_B`, `_C`) en el slicer.
-2. En [`parametros.py`](parametros.py), cambiá `ESTILO = "actual"` por `"A"`, `"B"` o `"C"`.
+2. En [`parametros.py`](parametros.py), cambiá `ESTILO` (hoy `"A"`) por `"B"`, `"C"` o `"actual"`.
 3. Corré `generar.py` y los tests. `stl/dock_cuerpo.stl`, `prueba_pinzas.stl`, `prueba_placa.stl`, los 3MF (con la base en grafito) y los PNG salen con esa variante. El domo, la base y las otras piezas de prueba no cambian.
 
 Para retocar una, cambiá su dibujo o el tamaño del píxel en `CLAWD_ESTILOS`, regenerá y corré los tests: te avisan si algo dejó de entrar, de sostenerse o de imprimirse sin soportes.
