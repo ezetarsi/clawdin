@@ -147,6 +147,49 @@ def test_fits_banner():
     assert not cr.fits_banner("", "npm test")
 
 
+def test_fits_banner_shared_vectors():
+    # Los mismos casos que corren fw-host (PromptFitsBanner) y ble (el simulador).
+    path = RELAY.parents[1] / "firmware" / "clawdin" / "tests" / "banner_vectors.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["max_chars"] == cr.BANNER_MAX_CHARS
+    shown = {cp for lo, hi in data["shown_beyond_ascii"] for cp in range(lo, hi + 1)}
+    assert shown == set(cr.BANNER_SHOWN_BEYOND_ASCII)
+    wrong = [(c["tool"], c["hint"]) for c in data["cases"] if cr.fits_banner(c["tool"], c["hint"]) != c["fits"]]
+    assert wrong == []
+
+
+def test_what_the_font_cannot_draw_stays_on_the_pc(cfg, device):
+    # Un '?' en el cartel (emoji, CJK, invisibles, bidi, cirílico) o un espacio
+    # raro: no se ve lo que se aprueba.
+    dev = device()
+    relay = cr.Relay(cfg)
+    for command in ("echo \U0001f980", "ls\u200b -la", "ls \u202efdp.exe", "curl \u0440aypal.com",
+                    "ls\u00a0-la"):
+        assert relay.permission(event(command)) is None, command
+        assert "pantalla" in relay.last_reason
+    assert dev.requests == []
+    assert relay.permission(event("ls \u2013la")) == ALLOW  # la raya se dibuja '-'
+
+
+def test_mcp_tool_without_arguments_stays_on_the_pc(cfg, device):
+    # Sin texto, el cartel mostraría sólo la herramienta: la misma regla que por
+    # BLE (sin hint, decide la compu).
+    dev = device()
+    relay = cr.Relay(cfg)
+    assert relay.permission(event(tool="mcp__gh__list_repos", tool_input={})) is None
+    assert relay.permission(event(tool="mcp__gh__list_repos", tool_input=[1, 2])) is None
+    assert dev.requests == []
+
+
+def test_powershell_unicode_dash_is_destructive(cfg, device):
+    # PowerShell toma la raya (U+2013) por '-': "rm C:\p <raya>r" es Remove-Item -Recurse.
+    dev = device()
+    relay = cr.Relay(cfg)
+    assert relay.permission(event("rm C:/p \u2013r", tool="PowerShell")) is None
+    assert relay.permission(event("Remove-Item .\\dist \u2014Recurse", tool="PowerShell")) is None
+    assert dev.requests == []
+
+
 @pytest.mark.parametrize("tool,tool_input", [
     ("AskUserQuestion", {"questions": [{"question": "¿A o B?", "options": ["A", "B"]}]}),
     ("ExitPlanMode", {"plan": "1. Hacer x."}),

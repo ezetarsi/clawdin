@@ -122,6 +122,11 @@ def test_destructive_prompts_from_the_simulator_are_never_approved(cli, hint):
     ("Bash", "ñ" * 30, False),
     ("Bash", "npm test\nnpm run x", False),                     # caracteres de control
     ("", "npm test", False),                                    # sin herramienta
+    ("   ", "npm test", False),                                 # herramienta en blanco
+    ("mcp__gh__list_repos", "", False),                         # sin texto: igual que por el relay
+    ("Bash", "echo \U0001f980", False),                         # la fuente lo dibuja '?'
+    ("Bash", "ls​ -la", False),                            # invisible
+    ("Bash", "ls –la", True),                              # la raya se dibuja '-'
 ])
 def test_what_does_not_fit_the_banner_goes_to_the_pc(cli, tool, hint, approvable):
     assert bp.fits_banner(tool, hint) == approvable  # el simulador sabe lo mismo que el aparato
@@ -141,6 +146,16 @@ def test_what_does_not_fit_the_banner_goes_to_the_pc(cli, tool, hint, approvable
         # Rechazar sí.
         events = run(cli, *CONNECT, bp.snapshot(1, 0, 1, prompt_obj=prompt), "@advance 700", "@swipe")
         assert bp.find_decision(replies(events), "req_long") == "deny"
+
+
+def test_fits_banner_shared_vectors():
+    # Los mismos casos que corren fw-host (PromptFitsBanner) y relay (el hook).
+    data = json.loads((CLAWDIN / "tests" / "banner_vectors.json").read_text(encoding="utf-8"))
+    assert data["max_chars"] == bp.BANNER_MAX_CHARS
+    shown = {cp for lo, hi in data["shown_beyond_ascii"] for cp in range(lo, hi + 1)}
+    assert shown == set(bp.BANNER_SHOWN_BEYOND_ASCII)
+    wrong = [(c["tool"], c["hint"]) for c in data["cases"] if bp.fits_banner(c["tool"], c["hint"]) != c["fits"]]
+    assert wrong == []
 
 
 def test_banner_limit_is_the_firmware_one():

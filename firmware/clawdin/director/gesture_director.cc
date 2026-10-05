@@ -130,11 +130,14 @@ void BuddyHeartbeat::SetPrompt(const char* id, const char* tool, const char* hin
 }
 
 bool PromptNeedsPc(const BuddyPrompt& prompt) {
-    // Fail closed: what the device cannot see in full, it does not approve.
-    if (prompt.pc_destructive || prompt.tool_truncated || prompt.hint_truncated) return true;
     // The same rule for BLE and the relay: what the banner does not show whole
     // (prompt_banner.h) is decided on the PC.
-    if (!PromptFitsBanner(prompt.tool, prompt.hint)) return true;
+    return PromptIsDestructive(prompt) || !PromptFitsBanner(prompt.tool, prompt.hint);
+}
+
+bool PromptIsDestructive(const BuddyPrompt& prompt) {
+    // Fail closed: what the device cannot see in full, it does not approve.
+    if (prompt.pc_destructive || prompt.tool_truncated || prompt.hint_truncated) return true;
     if (IsDestructiveCommand(prompt.hint) || IsDestructiveCommand(prompt.tool)) return true;
     // The command may be split between both fields (tool "rm", hint "-rf /").
     char joined[kPromptToolMax + kPromptHintMax + 2];
@@ -356,15 +359,17 @@ bool GestureDirector::TouchEligibleForPrompt(const TouchSession& session) const 
 // and only if it began after the prompt had been visible for prompt_guard_ms
 // ('esperando' on a lit screen, no other prompt's one-shot over it). So a
 // second drag meant for the previous prompt, or a touch that started on a
-// black screen (pocket, brightness 0), never decides this one.
+// black screen (pocket, brightness 0) or with the banner covered (system text
+// while xiaozhi activates, the pairing passkey), never decides this one.
 bool GestureDirector::PressEligibleForPrompt(uint32_t press_start_ms) const {
-    if (!prompt_.open || !prompt_.visible || SystemActive()) return false;
+    if (!prompt_.open || !prompt_.visible || SystemActive() || BannerCovered()) return false;
     return AtOrAfter(press_start_ms, prompt_.visible_since_ms + cfg_.prompt_guard_ms);
 }
 
 void GestureDirector::UpdatePromptVisibility(uint32_t now) {
     const bool covered = oneshot_.active && !oneshot_.keeps_prompt_visible;
-    const bool visible = prompt_.open && !SystemActive() && !covered && BrightnessPercent(now) > 0;
+    const bool visible = prompt_.open && !SystemActive() && !BannerCovered() && !covered &&
+                         BrightnessPercent(now) > 0;
     if (visible && !prompt_.visible) {
         prompt_.visible_since_ms = now;
     }
@@ -382,6 +387,7 @@ void GestureDirector::OnTouchDown(float x, float y, uint32_t now) {
     }
     touch_ = TouchSession();
     touch_.active = true;
+    touch_.began_face_down = pocket_;
     touch_.start_ms = now;
     touch_.x0 = touch_.x = x;
     touch_.y0 = touch_.y = y;
@@ -417,7 +423,11 @@ void GestureDirector::OnTouchMove(float x, float y, uint32_t now) {
         } else if (!on_ring) {
             touch_.ring_acc_deg = 0.0f;  // left the ring: start over
         }
-        if (touch_.ring_acc_deg >= cfg_.approve_degrees) {
+        // Face down (pocket_), nobody is looking at the banner: a ring there
+        // is the cloth or a leg, so it never approves (nor sends it to the
+        // PC). To approve, take it out: FaceUp leaves the pocket. Swipe and
+        // BOOT 1 s still deny, which is always safe.
+        if (touch_.ring_acc_deg >= cfg_.approve_degrees && !pocket_ && !touch_.began_face_down) {
             touch_.decided = true;
             Approve(now);
         }
@@ -517,8 +527,11 @@ void GestureDirector::OnBootUp(uint32_t now) {
         return;
     }
     // Short press.
-    if (prompt_.open) {
-        RefreshBase(now);  // consumed: never open a voice chat over a prompt
+    if (prompt_.open || PromptWakeActive()) {
+        // Consumed: never open a voice chat over a prompt, nor over its
+        // 'aprobado' / 'denegado' while the alert keeps the pocket lit (the
+        // chat would run in the pocket with the screen going dark).
+        RefreshBase(now);
         return;
     }
     if (voice_ == VoiceState::Speaking) {
@@ -792,7 +805,9 @@ void GestureDirector::WakeForPrompt(const BuddyPrompt& prompt, uint32_t now) {
     if (!prompt.wake_screen) return;
     if (!pocket_ && Brightness(now, /*ignore_pocket=*/false) > 0) return;  // already in sight
     prompt_wake_ = true;
-    if (IsNight() || voice_ != VoiceState::Idle) return;  // only the screen
+    // Only the screen at night, in a conversation, and also while the clock is
+    // unknown (no OTA answer yet: it could be 3 am; the relay keeps its own UTC).
+    if (!has_time_ || IsNight() || voice_ != VoiceState::Idle) return;
     if (has_chime_ && Elapsed(now, last_chime_ms_) < cfg_.prompt_chime_cooldown_ms) return;
     has_chime_ = true;
     last_chime_ms_ = now;
@@ -1000,6 +1015,13 @@ void GestureDirector::Tick(uint32_t now) {
 bool GestureDirector::SystemActive() const {
     return voice_ == VoiceState::WifiConfiguring || voice_ == VoiceState::Upgrading ||
            voice_ == VoiceState::FatalError || system_emotion_base_ != nullptr;
+}
+
+// The display draws something else where the banner goes: xiaozhi's text
+// while it activates (ClawdinFaceDisplay: IsSystemTextState) or the pairing
+// passkey (SetBannerCovered). The face may still show 'esperando'.
+bool GestureDirector::BannerCovered() const {
+    return banner_covered_ || voice_ == VoiceState::Activating;
 }
 
 GestureDirector::BaseChoice GestureDirector::ResolveBase(uint32_t now) const {

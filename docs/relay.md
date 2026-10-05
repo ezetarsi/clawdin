@@ -170,7 +170,7 @@ Como el cuadro de permiso espera al hook, si el relay le preguntara siempre a Cl
 
 ### Qué le llega a Clawdin
 
-El director escribe el pedido en **una línea** entre los ojos y el ícono: `<herramienta>: <texto>`, hasta **35 caracteres** (los que entran con el corrimiento de 2 px contra el quemado de la pantalla; `kBannerMaxChars` en `firmware/clawdin/director/prompt_banner.h`, verificado contra el dibujo real en fw-host), sin caracteres de control (un salto de línea escondería otro comando) y con la herramienta. Lo que no entra se cortaría con "..", y lo que no se ve no se aprueba: es `PromptFitsBanner`, la misma regla que por BLE. El `<texto>` es:
+El director escribe el pedido en **una línea** entre los ojos y el ícono: `<herramienta>: <texto>`, hasta **35 caracteres** (los que entran con el corrimiento de 2 px contra el quemado de la pantalla; `kBannerMaxChars` en `firmware/clawdin/director/prompt_banner.h`, verificado contra el dibujo real en fw-host), sin caracteres de control (un salto de línea escondería otro comando), sólo con caracteres que la fuente dibuja tal cual (lo que saldría "?", los invisibles y los espacios raros no) y con la herramienta y el texto (los dos con algo visible). Lo que no entra se cortaría con "..", y lo que no se ve no se aprueba: es `PromptFitsBanner`, la misma regla que por BLE. El `<texto>` es:
 
 | Herramienta | Texto |
 |---|---|
@@ -178,7 +178,7 @@ El director escribe el pedido en **una línea** entre los ojos y el ícono: `<he
 | `Read`, `Write`, `Edit`, `MultiEdit` | el archivo (`file_path`), relativo a la carpeta del proyecto si está adentro |
 | `NotebookEdit` | el cuaderno (`notebook_path`), igual |
 | `WebFetch` / `WebSearch` | la URL / la búsqueda |
-| cualquier otra (MCP incluidas) | **todos** los valores de la entrada, sin escapar y en orden de clave; nunca sólo la `description`, que la escribe el modelo |
+| cualquier otra (MCP incluidas) | **todos** los valores de la entrada, sin escapar y en orden de clave; nunca sólo la `description`, que la escribe el modelo. Sin valores (una MCP sin argumentos) no hay texto, y va a la compu |
 
 No se le mandan, y Claude Code te pregunta en la compu:
 
@@ -334,5 +334,5 @@ El tópico va firmado: un mensaje no se puede pasar de un tópico a otro (por ej
 - [ ] Con Claude Desktop conectado por BLE: la presencia pasa a `ble: true`, la PC deja de mandar pedidos, y un permiso del relay abierto al conectar BLE no cierra el prompt de Claude Desktop.
 - [ ] El permiso del relay convive con la voz: un pedido mientras Clawdin habla.
 - [ ] Con Claude Desktop conectado por BLE, un permiso de `claude` en la terminal: ¿aparece en Hardware Buddy? Si no, mientras Claude Desktop esté conectado esos permisos no le llegan a Clawdin (el relay no decide): decidir si el relay sigue con las sesiones de la terminal (ver [ble.md](ble.md#probar-con-la-placa), paso 23).
-- [ ] Decidir un aviso audible corto al llegar un pedido del relay, y qué pasa de noche y en modo oficina (hoy no hay sonido).
+- [x] ~~Decidir un aviso audible corto al llegar un pedido del relay, y qué pasa de noche y en modo oficina.~~ Decidido: un pip de día con la pantalla apagada, sólo pantalla de noche, en una charla o sin hora, igual en modo oficina ([aviso-y-cortados.md](aviso-y-cortados.md#1-aviso-en-el-bolsillo)).
 - [ ] Evaluar el cifrado del NVS con el periférico HMAC (`CONFIG_NVS_ENCRYPTION`, `CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC`): que xiaozhi siga andando (WiFi, OTA) y qué eFuse usa. Quemar un eFuse no tiene vuelta atrás: decidirlo antes.

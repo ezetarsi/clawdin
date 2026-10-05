@@ -78,7 +78,15 @@
     "npm test && rm -rf node_modules",
     "find . -name '*.tmp' | xargs rm -rf",
     "git push origin main -f",
-    "pwsh -Command \"Remove-Item -Recurse -Force C:\\proyecto\\build\""
+    "pwsh -Command \"Remove-Item -Recurse -Force C:\\proyecto\\build\"",
+    "rm C:\\p –r",
+    "rm C:\\p —r",
+    "rm C:\\p ―Recurse",
+    "Remove-Item .\\dist –Recurse",
+    "rd .\\build —r",
+    "rm -rf build",
+    "rm -rf　build",
+    "Remove-Item “.\\dist” -Recurse"
   ],
   "safe": [
     "",
@@ -118,7 +126,9 @@
     "git status",
     "Get-ChildItem C:\\proyecto",
     "python -m pytest -q",
-    "npm run build -- --force"
+    "npm run build -- --force",
+    "echo “hola”",
+    "npm run build – dev"
   ],
   "prompts": [
     {
@@ -160,6 +170,16 @@
       "tool": "PowerShell",
       "hint": "Remove-Item -Recurse .\\dist",
       "needs_pc": true
+    },
+    {
+      "tool": "PowerShell",
+      "hint": "rm C:\\p –r",
+      "needs_pc": true
+    },
+    {
+      "tool": "Bash",
+      "hint": "ls –la",
+      "needs_pc": false
     }
   ]
 }

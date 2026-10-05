@@ -2,6 +2,7 @@
 
     destructive_vectors.json -> <out>/destructive_vectors.inc
     relay_vectors.json       -> <out>/relay_vectors.inc
+    banner_vectors.json      -> <out>/banner_vectors.inc
 
 Los JSON son la fuente (los usa también tools/relay/tests): acá sólo se pasan
 a literales de C con escapes octales, así un caso con saltos de línea, comillas,
@@ -67,9 +68,28 @@ def relay_inc(path: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def banner_inc(path: str) -> str:
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    lines = ["// Generado por gen_test_vectors.py desde banner_vectors.json: no editar.", "#pragma once",
+             "#include <cstddef>", "#include <cstdint>", ""]
+    lines.append(f"static const size_t kBannerVectorsMaxChars = {int(data['max_chars'])};")
+    lines.append("struct BannerRange { uint32_t lo; uint32_t hi; };")
+    lines.append("static const BannerRange kBannerShownBeyondAscii[] = {")
+    lines += [f"    {{0x{lo:04X}, 0x{hi:04X}}}," for lo, hi in data["shown_beyond_ascii"]]
+    lines.append("};")
+    lines.append("struct BannerVector { const char* tool; const char* hint; bool fits; };")
+    lines.append("static const BannerVector kBannerVectors[] = {")
+    lines += [f"    {{{c_str(c['tool'])}, {c_str(c['hint'])}, {'true' if c['fits'] else 'false'}}},"
+              for c in data["cases"]]
+    lines.append("};")
+    return "\n".join(lines) + "\n"
+
+
 def write_all(out_dir: str) -> None:
     os.makedirs(out_dir, exist_ok=True)
-    for name, fn in (("destructive_vectors", destructive_inc), ("relay_vectors", relay_inc)):
+    for name, fn in (("destructive_vectors", destructive_inc), ("relay_vectors", relay_inc),
+                     ("banner_vectors", banner_inc)):
         text = fn(os.path.join(HERE, f"{name}.json"))
         target = os.path.join(out_dir, f"{name}.inc")
         old = None

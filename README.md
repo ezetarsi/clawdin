@@ -211,7 +211,7 @@ Lo que falta para cerrar v1:
 - En el Studio: personalidad y horarios (modo oficina/drama, noche, sueño), ajustes del aparato (brillo, volumen) y redes WiFi. Hoy son páginas "Próximamente".
 - Timers, alarmas, silenciar el micrófono y la viborita en el firmware. Los intents ya los entienden y los piden con nombres acordados; hoy Clawdin contesta "Uy, eso todavía no lo sé hacer".
 - Los tres gestos que el director pide y el motor todavía no tiene: `fallo`, `en_la_compu` y `subir_nivel_compacto` (hoy usan `ups`, `no_entendi` y `te_vi`).
-- Silenciar los sonidos propios de xiaozhi en modo oficina y de noche.
+- Silenciar los sonidos propios de xiaozhi en modo oficina y de noche. El pip de un permiso en el bolsillo queda afuera en modo oficina (si no, casi nunca sonaría; de noche ya no suena): ver [docs/aviso-y-cortados.md](docs/aviso-y-cortados.md#1-aviso-en-el-bolsillo).
 - Memoria corta de la charla (`mem_local_short` del servidor con Claude).
 - Pedirle a Clawdin que busque una actualización sin reiniciarlo.
 - ASR en streaming para bajar la latencia de la primera respuesta.

@@ -10,15 +10,19 @@
 // PromptNeedsPc() (gesture_director.cc) applies it to every prompt; the relay
 // adapter also flags it up front (pc_destructive). tools/relay/clawdin_relay.py
 // (fits_banner, BANNER_MAX_CHARS) keeps the PC from sending what would fail
-// here, and tools/ble/buddy_proto.py tells the simulator the same; tests in
-// the relay and ble suites check that their numbers match this one.
+// here, and tools/ble/buddy_proto.py tells the simulator the same. The three
+// run the cases of firmware/clawdin/tests/banner_vectors.json (fw-host, relay,
+// ble), which also pins the characters beyond ASCII the font draws.
 //
-// Header only and pure C++17 (no ESP-IDF, no font): the director, the BLE
-// core and the relay adapter include it without new sources in any build.
+// Header only and pure C++17 (no ESP-IDF, no font bitmaps: banner_fold.h is
+// the font's table of characters): the director, the BLE core and the relay
+// adapter include it without new sources in any build.
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
+
+#include "banner_fold.h"
 
 namespace clawdin {
 
@@ -31,11 +35,14 @@ constexpr size_t kBannerMaxChars = 35;
 
 namespace banner_detail {
 
-// Adds the code points of `s` to *count. False for what the banner cannot
-// show as it is: control characters (C0, DEL, C1: the font turns them into
-// spaces or '?', and a newline would hide a second command) and malformed
-// UTF-8 (each bad byte is a '?' the count would miss).
-inline bool CountShowable(const char* s, size_t* count) {
+// Adds the code points of `s` to *count and tells whether one of them is a
+// visible glyph (not a space). False for what the banner cannot show as it
+// is: malformed UTF-8 (each bad byte is a '?' the count would miss), control
+// characters (C0, DEL, C1: a newline would hide a second command) and every
+// code point the font does not draw as a glyph of its own
+// (BannerShowsCodePoint: '?', invisible and bidi format characters, odd
+// spaces, "¿" and "¡").
+inline bool CountShowable(const char* s, size_t* count, bool* has_glyph) {
     if (s == nullptr) return true;
     const unsigned char* p = reinterpret_cast<const unsigned char*>(s);
     while (*p != 0) {
@@ -64,7 +71,8 @@ inline bool CountShowable(const char* s, size_t* count) {
         // Overlong forms, surrogates and beyond U+10FFFF are not text either.
         static const uint32_t kMin[5] = {0, 0, 0x80, 0x800, 0x10000};
         if (cp < kMin[len] || (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF) return false;
-        if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F)) return false;
+        if (cp != ' ' && !BannerShowsCodePoint(cp)) return false;
+        if (cp != ' ') *has_glyph = true;
         (*count)++;
         p += len;
     }
@@ -73,20 +81,21 @@ inline bool CountShowable(const char* s, size_t* count) {
 
 }  // namespace banner_detail
 
-// True if the banner shows the prompt whole: a tool (approving you do not
-// know what tool runs is not "seeing it"), no control characters, valid
-// UTF-8, and "<tool>: <hint>" (or only the tool when there is no hint) in at
-// most kBannerMaxChars characters. Characters are counted in code points:
-// font::ToBannerAscii folds each one to at most one glyph ("ñ" -> "N"; one the
-// font does not have is a '?'), drops "¿" and "¡" and joins spaces, so the
-// count is never short.
+// True if the banner shows the prompt whole: a tool and a hint, each with at
+// least one visible character (approving you do not know what tool runs, or
+// with what, is not "seeing it"; the font swallows a tool of only spaces),
+// valid UTF-8 with nothing the font cannot draw as it is (banner_fold.h), and
+// "<tool>: <hint>" in at most kBannerMaxChars characters. Characters are
+// counted in code points: the font folds each accepted one to exactly one
+// glyph ("ñ" -> "N", "–" -> "-") and joins runs of ASCII spaces, so the count
+// is never short.
 inline bool PromptFitsBanner(const char* tool, const char* hint) {
-    if (tool == nullptr || tool[0] == '\0') return false;
     size_t n = 0;
-    if (!banner_detail::CountShowable(tool, &n)) return false;
-    const size_t tool_chars = n;
-    if (!banner_detail::CountShowable(hint, &n)) return false;
-    if (n > tool_chars) n += 2;  // GestureDirector::UpdateBanner: "<tool>: <hint>"
+    bool tool_glyph = false;
+    bool hint_glyph = false;
+    if (!banner_detail::CountShowable(tool, &n, &tool_glyph) || !tool_glyph) return false;
+    if (!banner_detail::CountShowable(hint, &n, &hint_glyph) || !hint_glyph) return false;
+    n += 2;  // GestureDirector::UpdateBanner: "<tool>: <hint>"
     return n <= kBannerMaxChars;
 }
 

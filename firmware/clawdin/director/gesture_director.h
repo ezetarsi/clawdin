@@ -123,11 +123,16 @@ struct BuddyHeartbeat {
     void SetPrompt(const char* id, const char* tool, const char* hint, bool pc_destructive = false);
 };
 
-// True when a prompt must be approved on the PC: the PC said so, the text was
-// truncated, the banner would not show it whole (PromptFitsBanner in
-// prompt_banner.h, the same rule for BLE and the relay), or the tool, the
-// hint or both together look destructive.
+// True when a prompt must be approved on the PC: PromptIsDestructive, or the
+// banner would not show it whole (PromptFitsBanner in prompt_banner.h, the
+// same rule for BLE and the relay).
 bool PromptNeedsPc(const BuddyPrompt& prompt);
+
+// The part of PromptNeedsPc that is about the command itself, not about the
+// banner: the PC said so, the text was truncated, or the tool, the hint or
+// both together look destructive. The BLE layer remembers these ids apart
+// from the ones that only did not fit (buddy_protocol.cc).
+bool PromptIsDestructive(const BuddyPrompt& prompt);
 
 struct ApprovalDecision {
     char prompt_id[kPromptIdMax] = {};
@@ -224,6 +229,10 @@ public:
     void SetMode(Mode mode, uint32_t now);
     Mode mode() const { return mode_; }
     void SetUserBrightness(int percent);
+    // Something else is drawn where the prompt's banner goes (the display:
+    // the BLE pairing passkey). While covered the prompt is not visible, so
+    // neither a touch nor BOOT decides it; the guard restarts when it shows.
+    void SetBannerCovered(bool covered) { banner_covered_ = covered; }
     void RestoreProgress(const DirectorProgress& progress);
     const DirectorProgress& progress() const { return progress_; }
     bool progress_dirty() const { return progress_dirty_; }
@@ -329,6 +338,7 @@ private:
         float prev_angle_deg = 0;
         bool decided = false;
         bool stroke = false;
+        bool began_face_down = false;  // pocket_: it never approves (OnTouchMove)
     };
 
     struct PromptState {
@@ -368,6 +378,7 @@ private:
     BaseChoice VoiceBase(uint32_t now) const;
     BaseChoice AmbientBase(uint32_t now) const;
     bool SystemActive() const;
+    bool BannerCovered() const;
     bool CodeRunning(uint32_t now) const;
     bool HeartbeatFresh(uint32_t now) const;
     void RefreshBase(uint32_t now);
@@ -446,6 +457,8 @@ private:
     uint32_t vbus_raw_since_ = 0;
     int battery_percent_ = -1;
     bool charging_ = false;
+
+    bool banner_covered_ = false;  // SetBannerCovered
 
     // pocket
     bool pocket_ = false;

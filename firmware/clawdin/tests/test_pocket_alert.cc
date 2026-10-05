@@ -3,6 +3,7 @@
 // (BoardAction::PromptChime): de día y con xiaozhi en reposo; de noche o en
 // una charla, sólo la pantalla. Después de la decisión o de los 30 s, la
 // pantalla vuelve a como estaba. Los avisos de una sola vía no la prenden.
+// Boca abajo el giro no aprueba (nadie mira el cartel); rechazar sí.
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -23,6 +24,7 @@ struct Pocket : relay::BuddyTarget {
     uint32_t now = 1000;
     std::vector<ApprovalDecision> decisions;
     int chimes = 0;
+    int toggles = 0;
     relay::RelayBuddyAdapter adapter{this, nullptr};
 
     explicit Pocket(const DirectorConfig& cfg = DirectorConfig()) : d(cfg) {
@@ -42,7 +44,10 @@ struct Pocket : relay::BuddyTarget {
         ApprovalDecision a;
         while (d.PollApproval(&a)) decisions.push_back(a);
         BoardAction b;
-        while (d.PollAction(&b)) chimes += b == BoardAction::PromptChime ? 1 : 0;
+        while (d.PollAction(&b)) {
+            chimes += b == BoardAction::PromptChime ? 1 : 0;
+            toggles += b == BoardAction::ToggleChat ? 1 : 0;
+        }
     }
     void Advance(uint32_t ms) {
         for (uint32_t done = 0; done < ms; done += 33) {
@@ -115,21 +120,50 @@ TEST(pocket_alert_relay_prompt_lights_the_screen_and_chimes) {
     CHECK_STR(p.d.base_id(), "esperando");
     CHECK_STR(p.d.BannerText(), "Bash: npm test");
     CHECK(p.d.prompt_visible());  // la guarda de 600 ms cuenta desde acá
-    // Se aprueba sin salir del bolsillo.
+    // Boca abajo nadie mira el cartel: el giro (la tela, la pierna) no aprueba
+    // ni lo manda a la compu.
     p.Advance(700);
     p.RingDrag();
-    CHECK_EQ(p.decisions.size(), static_cast<size_t>(1));
-    CHECK(p.decisions[0].outcome == ApprovalOutcome::Approved);
+    CHECK(p.decisions.empty());
+    CHECK(p.d.prompt_open());
     CHECK(p.d.pocket());
-    // 'aprobado' se ve, y después vuelve a apagarse.
+    // Rechazar sin sacarlo sí: 'denegado' se ve y después vuelve a apagarse.
+    p.SwipeDown();
+    CHECK_EQ(p.decisions.size(), static_cast<size_t>(1));
+    CHECK(p.decisions[0].outcome == ApprovalOutcome::Denied);
+    CHECK(p.d.pocket());
     CHECK(p.d.one_shot_active());
-    CHECK_STR(p.d.one_shot_id(), "aprobado");
+    CHECK_STR(p.d.one_shot_id(), "denegado");
     CHECK(p.Brightness() > 0);
     p.Advance(2000);
     CHECK(!p.d.prompt_wake());
     CHECK(p.d.pocket());
     CHECK_EQ(p.Brightness(), 0);
     CHECK_EQ(p.chimes, 1);
+}
+
+TEST(pocket_alert_ring_that_began_face_down_never_approves) {
+    // Un toque que empezó boca abajo no aprueba aunque en el medio llegue
+    // FaceUp: para aprobar, primero sacarlo y después el giro.
+    Pocket p;
+    p.IntoPocket();
+    p.RelayAsk();
+    p.Advance(700);
+    p.d.OnTouchDown(12.0f, 1.5f, p.now);
+    p.d.OnImu(ImuEvent::FaceUp, p.now);
+    for (int i = 1; i <= 30; i++) {
+        p.now += 30;
+        const float deg = -90.0f + 200.0f * i / 30;
+        p.d.OnTouchMove(12.0f + 10.5f * std::cos(deg * kPi / 180.0f), 12.0f + 10.5f * std::sin(deg * kPi / 180.0f),
+                        p.now);
+    }
+    p.d.OnTouchUp(12.0f, 22.5f, p.now);
+    p.Pump();
+    CHECK(p.decisions.empty());
+    CHECK(!p.d.pocket());
+    p.Advance(700);
+    p.RingDrag();
+    CHECK(!p.decisions.empty() && p.decisions[0].outcome == ApprovalOutcome::Approved);
 }
 
 TEST(pocket_alert_deny_and_timeout_go_back_to_dark) {
@@ -170,15 +204,25 @@ TEST(pocket_alert_deny_and_timeout_go_back_to_dark) {
 }
 
 TEST(pocket_alert_boot_deny_and_destructive_answer_are_shown) {
+    {
+        // Con el brillo en 0 (no boca abajo) el giro contesta en_la_compu y se ve.
+        Pocket p;
+        p.d.SetUserBrightness(0);
+        p.Advance(100);
+        p.RelayAsk("rm -rf build");  // la PC no lo manda, pero si llega va a la compu
+        CHECK(p.d.prompt_destructive());
+        p.Advance(700);
+        p.RingDrag();
+        CHECK(!p.decisions.empty() && p.decisions[0].outcome == ApprovalOutcome::NeedsPc);
+        CHECK_STR(p.d.one_shot_id(), "en_la_compu");
+        CHECK(p.Brightness() > 0);
+    }
     Pocket p;
     p.IntoPocket();
-    p.RelayAsk("rm -rf build");  // la PC no lo manda, pero si llega va a la compu
-    CHECK(p.d.prompt_destructive());
+    p.RelayAsk("rm -rf build");
     p.Advance(700);
     p.RingDrag();
-    CHECK(!p.decisions.empty() && p.decisions[0].outcome == ApprovalOutcome::NeedsPc);
-    CHECK_STR(p.d.one_shot_id(), "en_la_compu");
-    CHECK(p.Brightness() > 0);
+    CHECK(p.decisions.empty());  // boca abajo, el giro no hace nada
     p.d.OnBootDown(p.now);
     p.Advance(1100);
     p.d.OnBootUp(p.now);
@@ -245,6 +289,112 @@ TEST(pocket_alert_ble_prompts_and_lit_screens_do_not_chime) {
         CHECK_EQ(p.chimes, 0);
         CHECK(!p.d.prompt_wake());
         CHECK(p.Brightness() > 0);
+    }
+}
+
+TEST(pocket_alert_short_boot_after_the_answer_does_not_open_a_chat) {
+    // Después de 'denegado', con el aviso todavía prendido: un BOOT corto no
+    // abre una charla en el bolsillo ni lo saca.
+    Pocket p;
+    p.IntoPocket();
+    p.RelayAsk();
+    p.Advance(700);
+    p.SwipeDown();
+    CHECK(p.d.prompt_wake());
+    p.d.OnBootDown(p.now);
+    p.now += 150;
+    p.d.OnBootUp(p.now);
+    p.Pump();
+    CHECK_EQ(p.toggles, 0);
+    CHECK(p.d.pocket());
+    p.Advance(2000);
+    CHECK_EQ(p.Brightness(), 0);
+    // Pasado el aviso, BOOT vuelve a ser lo de siempre: saca del bolsillo y charla.
+    p.d.OnBootDown(p.now);
+    p.now += 150;
+    p.d.OnBootUp(p.now);
+    p.Pump();
+    CHECK_EQ(p.toggles, 1);
+    CHECK(!p.d.pocket());
+}
+
+TEST(pocket_alert_without_local_time_only_the_screen) {
+    // Sin hora (la OTA de xiaozhi no contestó) no se sabe si es de noche: sin pip.
+    Pocket p;
+    p.d.SetLocalTime(-1, 3, 0, 0);
+    p.IntoPocket();
+    p.RelayAsk();
+    CHECK_EQ(p.chimes, 0);
+    CHECK(p.d.prompt_wake());
+    CHECK(p.Brightness() > 0);
+}
+
+TEST(pocket_alert_new_prompt_replaces_the_old_one_and_link_loss) {
+    {
+        // r-1 y r-2 sin ClearPrompt en el medio: sigue prendida, un solo pip.
+        Pocket p;
+        p.IntoPocket();
+        p.RelayAsk();
+        p.Advance(1000);
+        p.adapter.ShowPrompt("r-2", "Bash", "ls");
+        p.Pump();
+        CHECK(p.d.prompt_open());
+        CHECK_STR(p.d.open_prompt()->id, "r-2");
+        CHECK(p.d.prompt_wake());
+        CHECK(p.Brightness() > 0);
+        CHECK_EQ(p.chimes, 1);
+        p.Advance(DirectorConfig().prompt_chime_cooldown_ms);
+        p.adapter.ShowPrompt("r-3", "Bash", "ls");
+        p.Pump();
+        CHECK_EQ(p.chimes, 2);
+    }
+    {
+        // Se corta el enlace con el aviso prendido: vuelve a apagarse.
+        Pocket p;
+        p.IntoPocket();
+        p.RelayAsk();
+        p.Advance(1000);
+        p.d.OnBuddyDisconnected(p.now);
+        p.Pump();
+        p.Advance(100);
+        CHECK(!p.d.prompt_open());
+        CHECK(!p.d.prompt_wake());
+        CHECK_EQ(p.Brightness(), 0);
+    }
+}
+
+TEST(pocket_alert_covered_banner_does_not_decide) {
+    {
+        // xiaozhi activándose (sin servidor de voz): el display dibuja su texto
+        // en lugar del cartel. El giro no aprueba lo que no se ve.
+        Pocket p;
+        p.d.OnVoiceState(VoiceState::Activating, p.now);
+        p.RelayAsk();
+        p.Advance(700);
+        CHECK(!p.d.prompt_visible());
+        p.RingDrag();
+        CHECK(p.decisions.empty());
+        p.d.OnVoiceState(VoiceState::Idle, p.now);
+        p.Advance(100);
+        p.RingDrag();  // la guarda vuelve a contar desde que se ve
+        CHECK(p.decisions.empty());
+        p.Advance(700);
+        p.RingDrag();
+        CHECK(!p.decisions.empty() && p.decisions[0].outcome == ApprovalOutcome::Approved);
+    }
+    {
+        // La clave de emparejamiento BLE tapa el cartel.
+        Pocket p;
+        p.RelayAsk();
+        p.d.SetBannerCovered(true);
+        p.Advance(700);
+        CHECK(!p.d.prompt_visible());
+        p.RingDrag();
+        CHECK(p.decisions.empty());
+        p.d.SetBannerCovered(false);
+        p.Advance(700);
+        p.RingDrag();
+        CHECK(!p.decisions.empty() && p.decisions[0].outcome == ApprovalOutcome::Approved);
     }
 }
 

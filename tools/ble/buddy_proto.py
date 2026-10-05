@@ -34,19 +34,42 @@ DEAD_AFTER_S = 30.0  # sin foto en 30 s, el aparato da la conexión por muerta
 
 # Lo que el cartel de Clawdin muestra entero: "<herramienta>: <texto>" en una
 # línea. Es la regla de PromptFitsBanner (firmware/clawdin/director/
-# prompt_banner.h; un test verifica el número), la misma que la del relay: lo
-# que no entra entero, el aparato no lo aprueba (el giro contesta needs_pc).
+# prompt_banner.h), la misma que la del relay: lo que no entra entero, el
+# aparato no lo aprueba (el giro contesta needs_pc). Los tests comparan el
+# número, los caracteres y los casos con firmware/clawdin/tests/
+# banner_vectors.json.
 BANNER_MAX_CHARS = 35
+
+# Lo que la fuente dibuja fuera de ASCII con un glifo propio (banner_fold.h):
+# lo demás sale '?', se junta con los espacios o no se dibuja.
+BANNER_SHOWN_BEYOND_ASCII = frozenset(
+    cp
+    for lo, hi in ((0xAA, 0xAB), (0xB0, 0xB0), (0xB4, 0xB4), (0xB7, 0xB7), (0xBA, 0xBB),
+                   (0xC0, 0xC5), (0xC7, 0xCF), (0xD1, 0xD6), (0xD8, 0xDD), (0xE0, 0xE5),
+                   (0xE7, 0xEF), (0xF1, 0xF6), (0xF8, 0xFD), (0xFF, 0xFF), (0x2013, 0x2014),
+                   (0x2018, 0x2019), (0x201C, 0x201D), (0x2022, 0x2022), (0x3001, 0x3002),
+                   (0xFF01, 0xFF1E), (0xFF20, 0xFF5E))
+    for cp in range(lo, hi + 1)
+)
 
 
 def fits_banner(tool: str, hint: str) -> bool:
-    """Si el aparato puede aprobar este permiso por largo y caracteres (sin mirar si es destructivo)."""
-    if not tool:
+    """Si el aparato puede aprobar este permiso por largo y caracteres (sin mirar si es destructivo).
+
+    Herramienta y texto con algo visible, sin caracteres de control ni lo que
+    la fuente no dibuja tal cual, y "<herramienta>: <texto>" en
+    BANNER_MAX_CHARS caracteres como mucho.
+    """
+    if not tool or not hint:
         return False
-    text = f"{tool}: {hint}" if hint else tool
-    if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in text):
-        return False
-    return len(text) <= BANNER_MAX_CHARS
+    for part in (tool, hint):
+        if not part.strip(" "):
+            return False
+        for ch in part:
+            cp = ord(ch)
+            if cp < 0x20 or cp == 0x7F or (cp >= 0x80 and cp not in BANNER_SHOWN_BEYOND_ASCII):
+                return False
+    return len(tool) + 2 + len(hint) <= BANNER_MAX_CHARS
 
 
 def encode(obj: dict[str, Any]) -> bytes:

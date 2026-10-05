@@ -23,9 +23,10 @@
 // {"cmd":"permission","id":...,"decision":"once"}, "denied" -> "deny";
 // "needs_pc" y "no_decision" no mandan nada (decide la PC). Defensa en
 // profundidad: aunque el director diga "approved", si el permiso pendiente es
-// destructivo (PromptNeedsPc, que se recuerda por id aunque la PC cambie el
-// texto), si el id no es el del permiso pendiente o ya se contestó, o si el
-// enlace no está cifrado, no se manda nada.
+// para la compu (PromptNeedsPc: destructivo o no entra en el cartel; se
+// recuerda por id aunque la PC cambie el texto), si el id no es el del
+// permiso pendiente o ya se contestó, o si el enlace no está cifrado, no se
+// manda nada.
 #pragma once
 
 #include <atomic>
@@ -185,13 +186,26 @@ private:
         bool echoable = false;
         char director_id[kPromptIdMax] = {};
         BuddyPrompt prompt;
-        bool needs_pc = false;  // pegajoso: una vez destructivo, siempre
+        bool needs_pc = false;  // pegajoso: una vez para la compu, siempre
+        bool remembered_destructive = false;
+        bool remembered_unseen = false;
         bool answered = false;
     };
 
+    // Ids (decodificados: hash y largo) que alguna vez fueron para la compu.
+    // Sobreviven a los cortes, así un permiso que vuelve tras reconectar sigue
+    // yendo a la compu aunque la PC le cambie el texto.
+    struct IdMemory {
+        static constexpr int kSize = 8;
+        uint64_t keys[kSize] = {};
+        size_t lens[kSize] = {};
+        int next = 0;
+        void Remember(uint64_t key, size_t len);
+        bool Has(uint64_t key, size_t len) const;
+    };
+
     static const Pending& EmptyPending();
-    void RememberDestructive(uint64_t key, size_t len);
-    bool WasDestructive(uint64_t key, size_t len) const;
+    bool WasForPc(uint64_t key, size_t len) const;
     static void OnLineThunk(void* user, const char* line, size_t len);
     void HandleLine(const char* line, size_t len, uint32_t now_ms);
     void HandleCommand(const json::Value& root, const json::Value& cmd);
@@ -225,12 +239,11 @@ private:
     // evento turn). last_completed_ para avisar sólo en el flanco.
     bool completed_field_seen_ = false;
     bool last_completed_ = false;
-    // Ids (decodificados) que fueron destructivos: sobreviven a los cortes,
-    // así un permiso que vuelve tras reconectar sigue yendo a la compu.
-    static constexpr int kDestructiveIds = 8;
-    uint64_t destructive_keys_[kDestructiveIds] = {};
-    size_t destructive_lens_[kDestructiveIds] = {};
-    int destructive_next_ = 0;
+    // Dos memorias: los destructivos (o cortados, o marcados por la PC) y los
+    // que sólo no entraban en el cartel. Separadas para que los comandos
+    // largos de todos los días no desalojen a un destructivo.
+    IdMemory destructive_ids_;
+    IdMemory unseen_ids_;
 
     BuddyStats stats_;
     BuddyCounters counters_;
