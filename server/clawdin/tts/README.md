@@ -39,7 +39,7 @@ La imagen oficial no trae `pedalboard`, así que hace falta una capa más. Un `D
 ```dockerfile
 FROM ghcr.io/xinnan-tech/xiaozhi-esp32-server:server_latest
 # La imagen base usa el espejo de aliyun; con -i se usa PyPI directo.
-RUN pip install --no-cache-dir -i https://pypi.org/simple pedalboard==0.9.25
+RUN pip install --no-cache-dir -i https://pypi.org/simple pedalboard==0.9.24
 ```
 
 Y en el servicio del `docker-compose.yml`:
@@ -62,7 +62,7 @@ Y en el servicio del `docker-compose.yml`:
 ### Sin Docker (código fuente del servidor)
 
 ```bash
-pip install pedalboard==0.9.25
+pip install pedalboard==0.9.24
 cp clawdin/server/clawdin/tts/server_plugin/clawdin_robot.py xiaozhi-server/core/providers/tts/
 export PYTHONPATH=/ruta/a/clawdin/server
 cd xiaozhi-server && python app.py

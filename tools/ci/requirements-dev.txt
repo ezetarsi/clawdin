@@ -15,7 +15,7 @@ httpx2==2.13.1          # lo importan los tests directamente (viene con anthropi
 edge-tts==7.2.8
 aiohttp==3.14.3
 numpy==2.5.3
-pedalboard==0.9.25
+pedalboard==0.9.24
 PyYAML==6.0.3
 
 # Compilador de C++ para el motor de caras y el firmware en la PC (zig c++)

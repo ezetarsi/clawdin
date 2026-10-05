@@ -5,4 +5,10 @@
 # anthropic: SDK de Claude (clawdin/llm). Es la versión con la que pasaron los tests.
 anthropic==1.11.0
 # pedalboard: efecto de robotito y decodificación de MP3 (clawdin/tts).
-pedalboard==0.9.25
+# NO usar 0.9.25: su wheel de Linux (manylinux x86_64) ejecuta una instrucción
+# AVX512-FP16 (vmovw) apenas se importa y el proceso muere con SIGILL (exit 132)
+# en todo procesador sin esa extensión (AMD EPYC Turin del VPS, cualquier AMD y los
+# Intel anteriores a Sapphire Rapids). 0.9.24 da exactamente el mismo audio (bit a
+# bit con timido_tomas y wall_e_3). El Dockerfile importa pedalboard al construir:
+# si una versión nueva trae lo mismo, falla el build y no el server.
+pedalboard==0.9.24

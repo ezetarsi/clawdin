@@ -30,6 +30,12 @@ RUN pip install --no-cache-dir -i https://pypi.org/simple \
 
 COPY server/clawdin /opt/clawdin/server/clawdin
 COPY server/config.example.yaml /opt/clawdin/config.template.yaml
+
+# La voz de robotito, con el procesador donde se construye (el del VPS): pedalboard
+# 0.9.25 traía instrucciones AVX512-FP16 y moría con SIGILL (exit 132) apenas se
+# importaba. Mejor que falle acá que en la primera frase del server o en el Studio.
+RUN python -c "import numpy as np; from clawdin.tts.robot_voice import apply_robot_voice; t = np.arange(4800) / 24000; y = apply_robot_voice((0.3 * np.sin(2 * np.pi * 220 * t)).astype(np.float32), 24000); assert y.shape == t.shape and np.isfinite(y).all()" \
+ || { echo "La voz de robotito no anda en este procesador (exit 132 = SIGILL: pedalboard usa instrucciones que la CPU no tiene). Fijá otra versión de pedalboard en deploy/requirements-clawdin.txt." >&2; exit 1; }
 COPY deploy/entrypoint.sh /opt/clawdin/entrypoint.sh
 
 # Clawdin Studio: sólo lo que se publica de la página (sin tests ni herramientas;

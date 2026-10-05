@@ -7,7 +7,7 @@
 aiohttp==3.13.2
 edge-tts==7.2.6
 numpy==1.26.4
-pedalboard==0.9.25
+pedalboard==0.9.24
 PyYAML==6.0.3
 
 # Tests
