@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "prompt_banner.h"
+
 namespace clawdin {
 
 namespace {
@@ -92,18 +94,22 @@ const BuddyLink::Pending& BuddyLink::EmptyPending() {
     return empty;
 }
 
-void BuddyLink::RememberDestructive(uint64_t key, size_t len) {
-    if (WasDestructive(key, len)) return;
-    destructive_keys_[destructive_next_] = key;
-    destructive_lens_[destructive_next_] = len;
-    destructive_next_ = (destructive_next_ + 1) % kDestructiveIds;
+void BuddyLink::IdMemory::Remember(uint64_t key, size_t len) {
+    if (Has(key, len)) return;
+    keys[next] = key;
+    lens[next] = len;
+    next = (next + 1) % kSize;
 }
 
-bool BuddyLink::WasDestructive(uint64_t key, size_t len) const {
-    for (int i = 0; i < kDestructiveIds; i++) {
-        if (destructive_lens_[i] != 0 && destructive_keys_[i] == key && destructive_lens_[i] == len) return true;
+bool BuddyLink::IdMemory::Has(uint64_t key, size_t len) const {
+    for (int i = 0; i < kSize; i++) {
+        if (lens[i] != 0 && keys[i] == key && lens[i] == len) return true;
     }
     return false;
+}
+
+bool BuddyLink::WasForPc(uint64_t key, size_t len) const {
+    return destructive_ids_.Has(key, len) || unseen_ids_.Has(key, len);
 }
 
 namespace {
@@ -316,14 +322,20 @@ void BuddyLink::HandleSnapshot(const json::Value& root, uint32_t now_ms) {
                                      !tool_ok || tool_info.full_length == 0 || !hint_ok ||
                                      hint_info.full_length == 0 || !pending_.echoable;
             hb.SetPrompt(pending_.director_id, tool_buf_, hint_buf_, fail_closed);
-            // Una vez destructivo, siempre: si la PC cambia el texto del mismo
-            // permiso, el director tampoco lo deja aprobar. Se recuerda
+            // Una vez para la compu, siempre: si la PC cambia el texto del
+            // mismo permiso, el director tampoco lo deja aprobar. Se recuerda
             // también entre reconexiones (el director reabre el permiso si
-            // vuelve después de un corte).
-            if (PromptNeedsPc(hb.prompt)) {
-                if (!pending_.needs_pc) RememberDestructive(pending_.id_key, pending_.id_key_len);
+            // vuelve después de un corte), en dos memorias: un destructivo no
+            // se pierde porque pasen muchos comandos que sólo no entraban.
+            if (PromptIsDestructive(hb.prompt)) {
+                if (!pending_.remembered_destructive) destructive_ids_.Remember(pending_.id_key, pending_.id_key_len);
+                pending_.remembered_destructive = true;
                 pending_.needs_pc = true;
-            } else if (!pending_.needs_pc && WasDestructive(pending_.id_key, pending_.id_key_len)) {
+            } else if (!PromptFitsBanner(hb.prompt.tool, hb.prompt.hint)) {
+                if (!pending_.remembered_unseen) unseen_ids_.Remember(pending_.id_key, pending_.id_key_len);
+                pending_.remembered_unseen = true;
+                pending_.needs_pc = true;
+            } else if (!pending_.needs_pc && WasForPc(pending_.id_key, pending_.id_key_len)) {
                 pending_.needs_pc = true;
             }
             if (pending_.needs_pc) hb.prompt.pc_destructive = true;

@@ -9,7 +9,8 @@
 //     each with a fallback id for gestures the engine may not know yet.
 //   - ApprovalDecision: what the device decided for a Claude Code permission
 //     prompt (approved, denied, no decision after the timeout, or "needs PC").
-//   - BoardAction: things the board must do (toggle the voice chat).
+//   - BoardAction: things the board must do (toggle the voice chat, the
+//     short sound of a relay prompt that woke the screen).
 //   - BrightnessPercent(), BannerText(), SoundsAllowed() as state.
 //
 // Layer priorities (highest first). "System" is an addition for states where
@@ -83,7 +84,10 @@ int ApprovalToolKind(const char* tool);
 // "12K"-style text for 'mirada' (digits and K, at most 4 characters).
 void FormatTokensShort(uint64_t tokens, char* out, size_t out_size);
 
-enum class BoardAction : uint8_t { ToggleChat };
+// PromptChime: a short sound for a relay prompt that woke a dark screen (only
+// by day and with xiaozhi idle; the board checks the state and the volume
+// again right before playing it).
+enum class BoardAction : uint8_t { ToggleChat, PromptChime };
 
 constexpr size_t kPromptIdMax = 48;
 constexpr size_t kPromptToolMax = 72;  // MCP tool names go up to 64
@@ -100,6 +104,10 @@ struct BuddyPrompt {
     // The PC's own verdict on the FULL command (the BLE layer should send it):
     // OR-ed with the device's check, never the other way around.
     bool pc_destructive = false;
+    // Set by the relay adapter (you are away from the PC): if it arrives with
+    // the screen dark (pocket, brightness 0) the director lights it for this
+    // prompt and asks for a short sound (BoardAction::PromptChime).
+    bool wake_screen = false;
 };
 
 // Claude Code status as reported by the PC (heartbeat).
@@ -115,9 +123,16 @@ struct BuddyHeartbeat {
     void SetPrompt(const char* id, const char* tool, const char* hint, bool pc_destructive = false);
 };
 
-// True when a prompt must be approved on the PC: the PC said so, the text was
-// truncated, or the tool, the hint or both together look destructive.
+// True when a prompt must be approved on the PC: PromptIsDestructive, or the
+// banner would not show it whole (PromptFitsBanner in prompt_banner.h, the
+// same rule for BLE and the relay).
 bool PromptNeedsPc(const BuddyPrompt& prompt);
+
+// The part of PromptNeedsPc that is about the command itself, not about the
+// banner: the PC said so, the text was truncated, or the tool, the hint or
+// both together look destructive. The BLE layer remembers these ids apart
+// from the ones that only did not fit (buddy_protocol.cc).
+bool PromptIsDestructive(const BuddyPrompt& prompt);
 
 struct ApprovalDecision {
     char prompt_id[kPromptIdMax] = {};
@@ -149,6 +164,13 @@ struct DirectorConfig {
     float swipe_max_straightness = 1.10f;  // path length / displacement
     uint32_t boot_long_ms = 1000;
     uint32_t needs_pc_cooldown_ms = 2000;
+    // A relay prompt (BuddyPrompt::wake_screen) over a dark screen (pocket,
+    // brightness 0) lights it while the prompt is open and while its
+    // 'aprobado' / 'denegado' / 'en_la_compu' plays; then it goes dark again.
+    // With the user's brightness at 0 it uses this one (night_brightness at
+    // night). The sound: by day, with xiaozhi idle, at most once this often.
+    int prompt_wake_brightness = 40;
+    uint32_t prompt_chime_cooldown_ms = 5000;
 
     // Touch
     uint32_t tap_max_ms = 300;
@@ -207,6 +229,10 @@ public:
     void SetMode(Mode mode, uint32_t now);
     Mode mode() const { return mode_; }
     void SetUserBrightness(int percent);
+    // Something else is drawn where the prompt's banner goes (the display:
+    // the BLE pairing passkey). While covered the prompt is not visible, so
+    // neither a touch nor BOOT decides it; the guard restarts when it shows.
+    void SetBannerCovered(bool covered) { banner_covered_ = covered; }
     void RestoreProgress(const DirectorProgress& progress);
     const DirectorProgress& progress() const { return progress_; }
     bool progress_dirty() const { return progress_dirty_; }
@@ -286,6 +312,8 @@ public:
     int sessions_running(uint32_t now) const { return HeartbeatFresh(now) ? heartbeat_.running : 0; }
     bool docked() const { return dock_ == DockState::Present; }
     bool pocket() const { return pocket_; }
+    // A relay prompt lit the dark screen and it is still lit for it.
+    bool prompt_wake() const { return PromptWakeActive(); }
     bool IsNight() const;
     bool IsSleeping(uint32_t now) const;
     int level() const;
@@ -310,6 +338,7 @@ private:
         float prev_angle_deg = 0;
         bool decided = false;
         bool stroke = false;
+        bool began_face_down = false;  // pocket_: it never approves (OnTouchMove)
     };
 
     struct PromptState {
@@ -349,6 +378,7 @@ private:
     BaseChoice VoiceBase(uint32_t now) const;
     BaseChoice AmbientBase(uint32_t now) const;
     bool SystemActive() const;
+    bool BannerCovered() const;
     bool CodeRunning(uint32_t now) const;
     bool HeartbeatFresh(uint32_t now) const;
     void RefreshBase(uint32_t now);
@@ -380,6 +410,9 @@ private:
     void RollDay();
 
     void ExitPocket(uint32_t now, bool greet);
+    int Brightness(uint32_t now, bool ignore_pocket) const;
+    bool PromptWakeActive() const;
+    void WakeForPrompt(const BuddyPrompt& prompt, uint32_t now);
 
     DirectorConfig cfg_;
     Mode mode_ = Mode::Office;
@@ -425,9 +458,16 @@ private:
     int battery_percent_ = -1;
     bool charging_ = false;
 
+    bool banner_covered_ = false;  // SetBannerCovered
+
     // pocket
     bool pocket_ = false;
     uint32_t pocket_since_ = 0;
+
+    // relay prompt over a dark screen (see prompt_wake_brightness)
+    bool prompt_wake_ = false;
+    bool has_chime_ = false;
+    uint32_t last_chime_ms_ = 0;
 
     // time
     bool has_time_ = false;

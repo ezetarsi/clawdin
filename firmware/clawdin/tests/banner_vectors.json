@@ -1,0 +1,267 @@
+{
+  "acerca": "Vectores de PromptFitsBanner (firmware/clawdin/director/prompt_banner.h) y de sus copias en Python: fits_banner de tools/relay/clawdin_relay.py y de tools/ble/buddy_proto.py. Los corren fw-host (test_prompt_rules.cc), relay (test_hook.py) y ble (test_sim_against_firmware.py). 'max_chars' es kBannerMaxChars; 'shown_beyond_ascii' son los rangos de code points fuera de ASCII que la fuente dibuja con un glifo propio (BannerShowsCodePoint en banner_fold.h; fw-host lo compara code point por code point). Si la fuente aprende un carácter, cambiá banner_fold.h, este archivo y las dos copias.",
+  "max_chars": 35,
+  "shown_beyond_ascii": [
+    [
+      170,
+      171
+    ],
+    [
+      176,
+      176
+    ],
+    [
+      180,
+      180
+    ],
+    [
+      183,
+      183
+    ],
+    [
+      186,
+      187
+    ],
+    [
+      192,
+      197
+    ],
+    [
+      199,
+      207
+    ],
+    [
+      209,
+      214
+    ],
+    [
+      216,
+      221
+    ],
+    [
+      224,
+      229
+    ],
+    [
+      231,
+      239
+    ],
+    [
+      241,
+      246
+    ],
+    [
+      248,
+      253
+    ],
+    [
+      255,
+      255
+    ],
+    [
+      8211,
+      8212
+    ],
+    [
+      8216,
+      8217
+    ],
+    [
+      8220,
+      8221
+    ],
+    [
+      8226,
+      8226
+    ],
+    [
+      12289,
+      12290
+    ],
+    [
+      65281,
+      65310
+    ],
+    [
+      65312,
+      65374
+    ]
+  ],
+  "cases": [
+    {
+      "tool": "Bash",
+      "hint": "npm test",
+      "fits": true
+    },
+    {
+      "tool": "Bash",
+      "hint": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "fits": true
+    },
+    {
+      "tool": "Bash",
+      "hint": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxy",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "ñññññññññññññññññññññññññññññ",
+      "fits": true
+    },
+    {
+      "tool": "Bash",
+      "hint": "ññññññññññññññññññññññññññññññ",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "ＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡＡ",
+      "fits": true
+    },
+    {
+      "tool": "Bash",
+      "hint": "ls –la",
+      "fits": true
+    },
+    {
+      "tool": "Bash",
+      "hint": "echo “hola”",
+      "fits": true
+    },
+    {
+      "tool": "Bash",
+      "hint": "echo €",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "echo 🦀",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "echo 日本語",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "ls​ -la",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "ls ‮fdp.exe",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "ls x",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "ls -la",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "ls　-la",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "echo ¿hola?",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "echo ¡hola!",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "curl рaypal.com",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "echo ？",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "npm test\n",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "ls\tx",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "ls\u001b[2Kx",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "ls",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "lsx",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "   ",
+      "fits": false
+    },
+    {
+      "tool": "mcp__gh__list_repos",
+      "hint": "",
+      "fits": false
+    },
+    {
+      "tool": "",
+      "hint": "npm test",
+      "fits": false
+    },
+    {
+      "tool": "   ",
+      "hint": "npm test",
+      "fits": false
+    },
+    {
+      "tool": " ",
+      "hint": "npm test",
+      "fits": false
+    },
+    {
+      "tool": "¿",
+      "hint": "npm test",
+      "fits": false
+    },
+    {
+      "tool": "Bash",
+      "hint": "  npm test",
+      "fits": true
+    },
+    {
+      "tool": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+      "hint": "x",
+      "fits": true
+    },
+    {
+      "tool": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+      "hint": "x",
+      "fits": false
+    }
+  ]
+}

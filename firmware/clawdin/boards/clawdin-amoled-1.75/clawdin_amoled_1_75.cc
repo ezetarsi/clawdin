@@ -11,11 +11,14 @@
 //   - No PowerSaveTimer auto shutdown: pocket mode keeps notifications alive.
 //   - MCP tools for the pomodoro and the office/drama mode.
 //   - BLE "Hardware Buddy" link with Claude Desktop (ble/buddy_ble.cc).
+//   - A short sound (xiaozhi's popup.ogg) when a relay prompt lights the dark
+//     screen (pocket, brightness 0): BoardAction::PromptChime.
 #include "wifi_board.h"
 #include "esp_lcd_co5300.h"
 
 #include "codecs/box_audio_codec.h"
 #include "application.h"
+#include "assets/lang_config.h"
 #include "button.h"
 #include "mcp_server.h"
 #include "config.h"
@@ -319,6 +322,10 @@ private:
         boot_button_.OnPressUp([this]() { display_->OnBootButtonUp(); });
 
         display_->SetActionCallback([this](clawdin::BoardAction action) {
+            if (action == clawdin::BoardAction::PromptChime) {
+                PlayPromptChime();
+                return;
+            }
             if (action != clawdin::BoardAction::ToggleChat) {
                 return;
             }
@@ -335,6 +342,29 @@ private:
             // Relay prompts ("r-...") go back to the PC over MQTT (docs/relay.md).
             if (clawdin_relay_on_approval_decision(decision.prompt_id, outcome)) return;
             clawdin_on_approval_decision(decision.prompt_id, outcome);
+        });
+    }
+
+    // The "pip" of a relay prompt that lit the dark screen (the director already
+    // checked: by day, xiaozhi idle). It runs on xiaozhi's main task, like the
+    // low-battery sound of its LVGL display: that task is the one that changes
+    // the audio state, so this cannot land in the middle of a conversation
+    // that just started. There it looks again: only idle (never over the
+    // wake word or a reply) and only with the volume above 0. PlaySound plays
+    // at the device's volume.
+    void PlayPromptChime() {
+        Application::GetInstance().Schedule([this]() {
+            auto& app = Application::GetInstance();
+            if (app.GetDeviceState() != kDeviceStateIdle) {
+                ESP_LOGI(TAG, "Prompt chime skipped: not idle");
+                return;
+            }
+            AudioCodec* codec = GetAudioCodec();
+            if (codec == nullptr || codec->output_volume() <= 0) {
+                ESP_LOGI(TAG, "Prompt chime skipped: volume 0");
+                return;
+            }
+            app.PlaySound(Lang::Sounds::OGG_POPUP);
         });
     }
 

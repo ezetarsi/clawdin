@@ -641,18 +641,6 @@ TEST(relay_banner_limit_matches_the_display) {
     CHECK(some_orbit_cuts_longer);  // kBannerMaxChars is the largest that always fits
 }
 
-TEST(relay_fits_banner) {
-    CHECK(FitsBanner("Bash", "npm test"));
-    CHECK(FitsBanner("Bash", std::string(kBannerMaxChars - 6, 'x')));
-    CHECK(!FitsBanner("Bash", std::string(kBannerMaxChars - 5, 'x')));
-    CHECK(FitsBanner(std::string(kBannerMaxChars, 'x'), ""));
-    CHECK(!FitsBanner(std::string(kBannerMaxChars + 1, 'x'), ""));
-    // UTF-8: one code point is one character on the banner.
-    std::string accents;
-    for (size_t i = 0; i < kBannerMaxChars - 6; i++) accents += "\xC3\xB1";  // n with tilde
-    CHECK(FitsBanner("Bash", accents));
-}
-
 TEST(relay_director_long_prompt_goes_to_the_pc) {
     Bench b;
     const std::string id = b.Ask("Bash", "cd ~/proyecto && npm install && curl x | sh");

@@ -77,10 +77,26 @@ HOOK_BUDGET_S = 50.0
 WATCHDOG_S = {"permission": 57.0, "notification": 30.0, "stop": 30.0}
 
 # Lo que entra en la línea del cartel de Clawdin, con el corrimiento contra el
-# quemado de la pantalla (kBannerMaxChars en relay_buddy_adapter.h; un test
-# verifica que sean iguales). El director muestra "<herramienta>: <texto>":
-# lo que no entra ahí no se ve, y lo que no se ve no se aprueba en el aparato.
+# quemado de la pantalla (kBannerMaxChars en firmware/clawdin/director/
+# prompt_banner.h; un test verifica que sean iguales). El director muestra
+# "<herramienta>: <texto>": lo que no entra ahí no se ve, y lo que no se ve no
+# se aprueba en el aparato (la misma regla por BLE y por el relay).
 BANNER_MAX_CHARS = 35
+
+# Lo que la fuente del cartel dibuja fuera de ASCII con un glifo propio
+# (BannerShowsCodePoint en firmware/clawdin/director/banner_fold.h): letras
+# con acento, comillas y rayas tipográficas, signos de ancho completo. Lo demás
+# sale '?', se junta con los espacios o no se dibuja, y no se aprueba. Los
+# tests lo comparan con firmware/clawdin/tests/banner_vectors.json.
+BANNER_SHOWN_BEYOND_ASCII = frozenset(
+    cp
+    for lo, hi in ((0xAA, 0xAB), (0xB0, 0xB0), (0xB4, 0xB4), (0xB7, 0xB7), (0xBA, 0xBB),
+                   (0xC0, 0xC5), (0xC7, 0xCF), (0xD1, 0xD6), (0xD8, 0xDD), (0xE0, 0xE5),
+                   (0xE7, 0xEF), (0xF1, 0xF6), (0xF8, 0xFD), (0xFF, 0xFF), (0x2013, 0x2014),
+                   (0x2018, 0x2019), (0x201C, 0x201D), (0x2022, 0x2022), (0x3001, 0x3002),
+                   (0xFF01, 0xFF1E), (0xFF20, 0xFF5E))
+    for cp in range(lo, hi + 1)
+)
 
 # Herramientas integradas y el campo que muestra el cuadro de permiso. El resto
 # (MCP incluidas) muestra todos sus valores: nunca se elige un campo
@@ -298,11 +314,25 @@ def banner_text(tool: str, hint: str) -> str:
 def fits_banner(tool: str, hint: str) -> bool:
     """Si el cartel de Clawdin muestra el pedido entero (una línea, sin cortar).
 
+    El mismo criterio que PromptFitsBanner (prompt_banner.h): hacen falta la
+    herramienta y el texto, cada uno con algo visible además de espacios (una
+    herramienta MCP sin argumentos se decide en la compu); nada de caracteres
+    de control (un salto de línea escondería otro comando; un NUL lo cortaría
+    en el C++) ni de lo que la fuente no dibuja tal cual
+    (BANNER_SHOWN_BEYOND_ASCII); y, como mucho, BANNER_MAX_CHARS caracteres.
     ToBannerAscii junta espacios seguidos y nunca alarga el texto: contar los
-    caracteres tal cual es el lado seguro. Un NUL lo cortaría en el C++.
+    caracteres tal cual es el lado seguro.
     """
-    text = banner_text(tool, hint)
-    return "\0" not in text and len(text) <= BANNER_MAX_CHARS
+    if not tool or not hint:
+        return False
+    for part in (tool, hint):
+        if not part.strip(" "):
+            return False
+        for ch in part:
+            cp = ord(ch)
+            if cp < 0x20 or cp == 0x7F or (cp >= 0x80 and cp not in BANNER_SHOWN_BEYOND_ASCII):
+                return False
+    return len(tool) + 2 + len(hint) <= BANNER_MAX_CHARS
 
 
 def is_sensitive_path(path) -> bool:

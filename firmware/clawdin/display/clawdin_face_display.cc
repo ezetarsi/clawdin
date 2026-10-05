@@ -447,6 +447,8 @@ void ClawdinFaceDisplay::RenderLoop() {
                 director_.OnVoiceState(voice, now);
             }
             director_.SetUserBrightness(user_brightness_.load());
+            // The passkey is drawn over the prompt's banner (RecordFrame).
+            director_.SetBannerCovered(pairing_passkey_.load() >= 0);
             director_.Tick(now);
 
             FaceCommand cmd;

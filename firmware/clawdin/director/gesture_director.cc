@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "destructive_command.h"
+#include "prompt_banner.h"
 
 namespace clawdin {
 
@@ -129,6 +130,12 @@ void BuddyHeartbeat::SetPrompt(const char* id, const char* tool, const char* hin
 }
 
 bool PromptNeedsPc(const BuddyPrompt& prompt) {
+    // The same rule for BLE and the relay: what the banner does not show whole
+    // (prompt_banner.h) is decided on the PC.
+    return PromptIsDestructive(prompt) || !PromptFitsBanner(prompt.tool, prompt.hint);
+}
+
+bool PromptIsDestructive(const BuddyPrompt& prompt) {
     // Fail closed: what the device cannot see in full, it does not approve.
     if (prompt.pc_destructive || prompt.tool_truncated || prompt.hint_truncated) return true;
     if (IsDestructiveCommand(prompt.hint) || IsDestructiveCommand(prompt.tool)) return true;
@@ -352,15 +359,17 @@ bool GestureDirector::TouchEligibleForPrompt(const TouchSession& session) const 
 // and only if it began after the prompt had been visible for prompt_guard_ms
 // ('esperando' on a lit screen, no other prompt's one-shot over it). So a
 // second drag meant for the previous prompt, or a touch that started on a
-// black screen (pocket, brightness 0), never decides this one.
+// black screen (pocket, brightness 0) or with the banner covered (system text
+// while xiaozhi activates, the pairing passkey), never decides this one.
 bool GestureDirector::PressEligibleForPrompt(uint32_t press_start_ms) const {
-    if (!prompt_.open || !prompt_.visible || SystemActive()) return false;
+    if (!prompt_.open || !prompt_.visible || SystemActive() || BannerCovered()) return false;
     return AtOrAfter(press_start_ms, prompt_.visible_since_ms + cfg_.prompt_guard_ms);
 }
 
 void GestureDirector::UpdatePromptVisibility(uint32_t now) {
     const bool covered = oneshot_.active && !oneshot_.keeps_prompt_visible;
-    const bool visible = prompt_.open && !SystemActive() && !covered && BrightnessPercent(now) > 0;
+    const bool visible = prompt_.open && !SystemActive() && !BannerCovered() && !covered &&
+                         BrightnessPercent(now) > 0;
     if (visible && !prompt_.visible) {
         prompt_.visible_since_ms = now;
     }
@@ -370,11 +379,15 @@ void GestureDirector::UpdatePromptVisibility(uint32_t now) {
 void GestureDirector::OnTouchDown(float x, float y, uint32_t now) {
     now = Clock(now);
     MarkActivity(now);
-    if (pocket_) {
+    // A relay prompt that lit the screen in the pocket is answered without
+    // leaving it: when it is over the screen goes dark again. The IMU says
+    // when Clawdin really came out (FaceUp).
+    if (pocket_ && !PromptWakeActive()) {
         ExitPocket(now, false);
     }
     touch_ = TouchSession();
     touch_.active = true;
+    touch_.began_face_down = pocket_;
     touch_.start_ms = now;
     touch_.x0 = touch_.x = x;
     touch_.y0 = touch_.y = y;
@@ -410,7 +423,11 @@ void GestureDirector::OnTouchMove(float x, float y, uint32_t now) {
         } else if (!on_ring) {
             touch_.ring_acc_deg = 0.0f;  // left the ring: start over
         }
-        if (touch_.ring_acc_deg >= cfg_.approve_degrees) {
+        // Face down (pocket_), nobody is looking at the banner: a ring there
+        // is the cloth or a leg, so it never approves (nor sends it to the
+        // PC). To approve, take it out: FaceUp leaves the pocket. Swipe and
+        // BOOT 1 s still deny, which is always safe.
+        if (touch_.ring_acc_deg >= cfg_.approve_degrees && !pocket_ && !touch_.began_face_down) {
             touch_.decided = true;
             Approve(now);
         }
@@ -483,7 +500,7 @@ void GestureDirector::OnBootDown(uint32_t now) {
     boot_down_ms_ = now;
     boot_long_fired_ = false;
     MarkActivity(now);
-    if (pocket_) {
+    if (pocket_ && !PromptWakeActive()) {  // as with a touch (OnTouchDown)
         ExitPocket(now, false);
     }
     RefreshBase(now);
@@ -510,8 +527,11 @@ void GestureDirector::OnBootUp(uint32_t now) {
         return;
     }
     // Short press.
-    if (prompt_.open) {
-        RefreshBase(now);  // consumed: never open a voice chat over a prompt
+    if (prompt_.open || PromptWakeActive()) {
+        // Consumed: never open a voice chat over a prompt, nor over its
+        // 'aprobado' / 'denegado' while the alert keeps the pocket lit (the
+        // chat would run in the pocket with the screen going dark).
+        RefreshBase(now);
         return;
     }
     if (voice_ == VoiceState::Speaking) {
@@ -768,8 +788,34 @@ void GestureDirector::OpenPrompt(const BuddyPrompt& prompt, uint32_t now) {
     prompt_.prompt = prompt;
     prompt_.arrived_ms = now;
     prompt_.destructive = PromptNeedsPc(prompt);
+    WakeForPrompt(prompt, now);
     MarkActivity(now);
     UpdateBanner();
+}
+
+// A relay prompt (you are away from the PC) that finds the screen dark, in
+// the pocket or at brightness 0, lights it for itself and asks the board for
+// a short sound: by day and with xiaozhi idle only, so it never talks over a
+// conversation nor wakes anyone at night. When the prompt closes (decision,
+// 30 s, the PC answered) and its 'aprobado' / 'denegado' ends, the screen
+// goes back to what it was (BrightnessPercent). A prompt from Claude Desktop
+// (BLE: you are at the PC) never wakes it.
+void GestureDirector::WakeForPrompt(const BuddyPrompt& prompt, uint32_t now) {
+    prompt_wake_ = false;
+    if (!prompt.wake_screen) return;
+    if (!pocket_ && Brightness(now, /*ignore_pocket=*/false) > 0) return;  // already in sight
+    prompt_wake_ = true;
+    // Only the screen at night, in a conversation, and also while the clock is
+    // unknown (no OTA answer yet: it could be 3 am; the relay keeps its own UTC).
+    if (!has_time_ || IsNight() || voice_ != VoiceState::Idle) return;
+    if (has_chime_ && Elapsed(now, last_chime_ms_) < cfg_.prompt_chime_cooldown_ms) return;
+    has_chime_ = true;
+    last_chime_ms_ = now;
+    PushAction(BoardAction::PromptChime);
+}
+
+bool GestureDirector::PromptWakeActive() const {
+    return prompt_wake_ && (prompt_.open || (oneshot_.active && oneshot_.layer == Layer::Prompt));
 }
 
 void GestureDirector::ClosePrompt(bool remember) {
@@ -971,6 +1017,13 @@ bool GestureDirector::SystemActive() const {
            voice_ == VoiceState::FatalError || system_emotion_base_ != nullptr;
 }
 
+// The display draws something else where the banner goes: xiaozhi's text
+// while it activates (ClawdinFaceDisplay: IsSystemTextState) or the pairing
+// passkey (SetBannerCovered). The face may still show 'esperando'.
+bool GestureDirector::BannerCovered() const {
+    return banner_covered_ || voice_ == VoiceState::Activating;
+}
+
 GestureDirector::BaseChoice GestureDirector::ResolveBase(uint32_t now) const {
     if (SystemActive()) {
         if (voice_ == VoiceState::Upgrading) return {gid::kActualizando, gid::kReposo, Layer::System};
@@ -1036,6 +1089,9 @@ GestureDirector::BaseChoice GestureDirector::AmbientBase(uint32_t now) const {
 
 void GestureDirector::RefreshBase(uint32_t now) {
     UpdateOneShot(now);
+    if (prompt_wake_ && !PromptWakeActive()) {
+        prompt_wake_ = false;  // the prompt and its answer are over: dark again
+    }
     const BaseChoice b = ResolveBase(now);
     const bool force = interrupt_next_base_ && oneshot_.active && b.layer >= oneshot_.layer;
     interrupt_next_base_ = false;
@@ -1121,7 +1177,9 @@ bool GestureDirector::RequestOneShot(const char* id, const char* fallback, Layer
     if (celebration && (prompt_.open || IsNight())) {
         return false;
     }
-    if (pocket_ && !SameId(id, gid::kSiesta)) {
+    // In the pocket only 'siesta', and the answer to a prompt that woke the
+    // screen ('aprobado', 'denegado', 'en_la_compu').
+    if (pocket_ && !SameId(id, gid::kSiesta) && !(prompt_wake_ && layer == Layer::Prompt)) {
         return false;
     }
     if (layer < ResolveBase(now).layer) {
@@ -1236,7 +1294,15 @@ bool GestureDirector::PollAction(BoardAction* out) {
 
 int GestureDirector::BrightnessPercent(uint32_t now) const {
     now = ClockConst(now);
-    if (pocket_ && Elapsed(now, pocket_since_) >= cfg_.pocket_screen_off_ms) {
+    if (!PromptWakeActive()) return Brightness(now, /*ignore_pocket=*/false);
+    // A relay prompt woke the dark screen (WakeForPrompt).
+    const int lit = Brightness(now, /*ignore_pocket=*/true);
+    if (lit > 0) return lit;
+    return IsNight() ? cfg_.night_brightness : cfg_.prompt_wake_brightness;
+}
+
+int GestureDirector::Brightness(uint32_t now, bool ignore_pocket) const {
+    if (!ignore_pocket && pocket_ && Elapsed(now, pocket_since_) >= cfg_.pocket_screen_off_ms) {
         return 0;
     }
     int cap = 100;

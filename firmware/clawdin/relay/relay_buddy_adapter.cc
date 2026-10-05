@@ -3,25 +3,6 @@
 namespace clawdin {
 namespace relay {
 
-namespace {
-
-size_t CodePoints(const std::string& s) {
-    size_t n = 0;
-    for (unsigned char c : s) {
-        if ((c & 0xC0) != 0x80) n++;  // every byte but UTF-8 continuation bytes
-    }
-    return n;
-}
-
-}  // namespace
-
-bool FitsBanner(const std::string& tool, const std::string& hint) {
-    // GestureDirector::UpdateBanner: "<tool>: <hint>", or whichever is not empty.
-    size_t n = CodePoints(tool) + CodePoints(hint);
-    if (!tool.empty() && !hint.empty()) n += 2;
-    return n <= kBannerMaxChars;
-}
-
 void RelayBuddyAdapter::Publish(const std::string& topic, const std::string& payload, bool retain) {
     if (publish_) publish_(topic, payload, retain);
 }
@@ -76,7 +57,9 @@ void RelayBuddyAdapter::Send() {
         // The PC never sends a destructive command nor one that does not fit
         // the banner, but the device checks again: the director looks for
         // destructive commands, and what it cannot show whole goes to the PC.
-        hb.SetPrompt(prompt_id_.c_str(), tool_.c_str(), hint_.c_str(), !FitsBanner(tool_, hint_));
+        hb.SetPrompt(prompt_id_.c_str(), tool_.c_str(), hint_.c_str(),
+                     !PromptFitsBanner(tool_.c_str(), hint_.c_str()));
+        hb.prompt.wake_screen = true;  // away from the PC: light a dark screen
     }
     target_->Heartbeat(hb);
 }

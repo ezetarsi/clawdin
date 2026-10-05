@@ -1,5 +1,6 @@
 #include "destructive_command.h"
 
+#include <cstdint>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -282,6 +283,48 @@ bool SegmentIsDestructive(const Tokens& seg) {
     return false;
 }
 
+// What PowerShell reads as ASCII but is not: the dashes it takes for '-'
+// (U+2013, U+2014, U+2015: "rm C:\p <U+2013>r" is Remove-Item -Recurse), its
+// typographic quotes (U+2018..U+201B, U+201C..U+201E) and the whitespace it
+// splits on (NBSP, NEL, U+1680, U+2000..U+200A, U+2028, U+2029, U+202F,
+// U+205F, U+3000). Byte by byte on the UTF-8; anything else is kept as it is.
+// tools/relay/destructive_command.py (_POWERSHELL_FOLD) has the same table.
+std::string FoldPowerShellPunctuation(const char* text) {
+    std::string out;
+    const unsigned char* p = reinterpret_cast<const unsigned char*>(text);
+    while (*p != 0) {
+        uint32_t cp = 0;
+        size_t len = 0;
+        if (p[0] == 0xC2 && (p[1] == 0xA0 || p[1] == 0x85)) {
+            cp = p[1];
+            len = 2;
+        } else if ((p[0] == 0xE1 || p[0] == 0xE2 || p[0] == 0xE3) && (p[1] & 0xC0) == 0x80 &&
+                   (p[2] & 0xC0) == 0x80) {
+            cp = ((p[0] & 0x0Fu) << 12) | ((p[1] & 0x3Fu) << 6) | (p[2] & 0x3Fu);
+            len = 3;
+        }
+        char ascii = 0;
+        if (cp == 0x2013 || cp == 0x2014 || cp == 0x2015) {
+            ascii = '-';
+        } else if (cp >= 0x2018 && cp <= 0x201B) {
+            ascii = '\'';
+        } else if (cp >= 0x201C && cp <= 0x201E) {
+            ascii = '"';
+        } else if (cp == 0xA0 || cp == 0x85 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) ||
+                   cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000) {
+            ascii = ' ';
+        }
+        if (ascii != 0) {
+            out.push_back(ascii);
+            p += len;
+        } else {
+            out.push_back(static_cast<char>(*p));
+            p++;
+        }
+    }
+    return out;
+}
+
 }  // namespace
 
 bool IsDestructiveCommand(const char* text) {
@@ -289,8 +332,8 @@ bool IsDestructiveCommand(const char* text) {
         return false;
     }
     std::string lower;
-    for (const char* p = text; *p; ++p) {
-        lower.push_back(Lower(*p));
+    for (char c : FoldPowerShellPunctuation(text)) {
+        lower.push_back(Lower(c));
     }
     lower = JoinContinuations(lower);
 

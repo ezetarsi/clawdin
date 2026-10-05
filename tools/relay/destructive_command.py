@@ -24,6 +24,18 @@ Sólo biblioteca estándar.
 from __future__ import annotations
 
 _LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+# Lo que PowerShell lee como ASCII y no lo es (FoldPowerShellPunctuation en el
+# C++): las rayas que toma por '-' ("rm C:\p <U+2013>r" es Remove-Item -Recurse),
+# sus comillas tipográficas y los espacios en los que corta.
+_POWERSHELL_FOLD = str.maketrans({
+    **{c: "-" for c in "\u2013\u2014\u2015"},
+    **{c: "'" for c in "\u2018\u2019\u201a\u201b"},
+    **{c: '"' for c in "\u201c\u201d\u201e"},
+    **{c: " " for c in "\u00a0\u0085\u1680\u2028\u2029\u202f\u205f\u3000"},
+    **{chr(c): " " for c in range(0x2000, 0x200B)},
+})
+
 _SPACE = " \t\n\r\v\f"
 _QUOTES = "\"'"
 _SEPARATORS = ";&|\n\r(){}`"
@@ -239,7 +251,7 @@ def _segment_is_destructive(seg: list[str]) -> bool:
 def _is_destructive_one(text: str) -> bool:
     if not text:
         return False
-    lower = _join_continuations(text.translate(_LOWER))
+    lower = _join_continuations(text.translate(_POWERSHELL_FOLD).translate(_LOWER))
     # Sin espacios ni comillas: lo que se esconde detrás de comillas o variables
     # (X="rm -rf /"; $X).
     compact = "".join(c for c in lower if c not in _SPACE and c not in _QUOTES)
