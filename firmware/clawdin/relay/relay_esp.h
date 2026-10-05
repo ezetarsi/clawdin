@@ -19,8 +19,8 @@
 //      was a relay prompt ("r-...") and it does not go to the BLE layer.
 //      Prompt ids starting with "r-" are the relay's namespace: the BLE
 //      layer must not use them (Claude Desktop's ids never do).
-// And one for the BLE layer, when it exists:
-//   3. It defines bool clawdin_buddy_ble_connected(void) (weak here, false):
+// And one for the BLE layer (ble/buddy_ble.cc defines it):
+//   3. bool clawdin_buddy_ble_connected(void) (weak here, false without NimBLE):
 //      while it returns true the relay publishes presence {ble: true}, the PC
 //      hook sends nothing and the relay ignores notices (and answers each
 //      request "needs_pc" without showing it). Called once a second from the

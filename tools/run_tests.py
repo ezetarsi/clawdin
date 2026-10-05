@@ -16,6 +16,7 @@ Suites (en este orden):
     studio        node --test studio/test/*.test.mjs (Clawdin Studio: API, vistas, consola, instalador)
     ci            pytest de tools/ci/tests (overlay, build con ESP-IDF falso, versión y paquete, workflows, repo)
     relay         pytest de tools/relay/tests (hooks de Claude Code, MQTT contra un broker falso, protocolo)
+    ble           pytest de tools/ble/tests (simulador de Claude Desktop contra el núcleo BLE, config de las placas)
 
 Necesita el venv del repo (pytest, numpy, pedalboard, anthropic, aiohttp,
 ziglang...) y Node 22.2 o más nuevo. La salida de cada suite queda en
@@ -143,6 +144,14 @@ def suites(python: str, node: str | None) -> list[Suite]:
             REPO,
             r"\d+ (passed|failed).*",
             [REPO / "tools" / "relay" / "tests"],
+        ),
+        Suite(
+            "ble",
+            "BLE con Claude Desktop: simulador (sin radio) contra el núcleo del firmware, config de las placas",
+            [python, "-m", "pytest", "tools/ble/tests", "-q", "-p", "no:cacheprovider"],
+            REPO,
+            r"\d+ (passed|failed).*",
+            [REPO / "tools" / "ble" / "tests"],
         ),
     ]
 

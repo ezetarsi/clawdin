@@ -14,7 +14,7 @@ Cómo se mueven los datos entre el aparato, el servidor de voz, Clawdin Studio, 
 │  táctil CST9217 ─────────────────────────────────┤                    │   │                           │
 │  BOOT, VBUS/batería (AXP2101), IMU (QMI8658) ─────┼─▶ GestureDirector ─┼───┼─▶ FaceBridge ─▶ FaceEngine│
 │  hora local (del OTA) ───────────────────────────┤      │             │   │                   │       │
-│  capa BLE (pendiente) ◀──────────────────────────┘      │             │   │      FrameCompositor     │
+│  capa BLE (NimBLE)    ◀──────────────────────────┘      │             │   │      FrameCompositor     │
 │        ▲ decisión del permiso ◀──────────────────────────┘             │   │      (franjas sucias)     │
 │        │                                                               │   │            │              │
 │        │                                         CO5300 por QSPI ◀─────┼───┼────────────┘              │
@@ -127,29 +127,32 @@ Tiempo hasta la primera palabra, estimado: VAD 0,2 s + ASR (sin medir desde el V
 - El clima no frena el turno: el texto reconocido se manda al aparato antes de consultar Open-Meteo, que corre en segundo plano.
 - "Callate" corta lo que está diciendo (`handleAbortMessage`) y cierra la sesión.
 
-## 4. Claude Code y los permisos (BLE, pendiente)
+## 4. Claude Code y los permisos (BLE)
 
-La capa BLE no existe todavía. El firmware ya tiene el contrato del lado del aparato:
+La capa BLE (`firmware/clawdin/ble`) habla el protocolo "Hardware Buddy" de Claude Desktop por el servicio Nordic UART, con LE Secure Connections y bonding (la clave de 6 dígitos sale en la pantalla). Cómo emparejar, la seguridad y los límites: [ble.md](ble.md).
 
 ```
 Claude Desktop ──BLE "Claude Clawdin"──▶ capa BLE ─▶ ClawdinFaceDisplay
-   foto completa, al menos cada 45 s       OnBuddyHeartbeat(total, running, waiting, prompt{id, tool, command})
-   un turno terminó                        OnBuddyTurnCompleted()      → tarea_lista
+   foto completa (si cambia y cada 10 s)   OnBuddyHeartbeat(total, running, waiting, prompt{id, tool, hint})
+   "completed" en la foto (o evt turn      OnBuddyTurnCompleted()      → tarea_lista
+     del asistente sin tool_use)
    tokens de salida acumulados             OnBuddyTokens(total)        → niveles (50.000 × n), festejos
-   falló un comando                        OnBuddyCommandFailed()      → fallo
-   se cortó                                OnBuddyDisconnected()
+   evt turn con tool_result is_error       OnBuddyCommandFailed()      → fallo
+   se cortó, o 30 s sin foto               OnBuddyDisconnected()       (si vuelve el mismo permiso, se reabre)
 
 director, con un permiso pendiente (capa "permiso", cara esperando, ícono según la herramienta):
    giro ≥ 180° horario por el anillo  → "approved"     (salvo comando destructivo → en_la_compu, "needs_pc")
    deslizar hacia abajo o BOOT 1 s    → "denied"
    30 s sin decisión                  → "no_decision"  (cartel "Te esperan en la compu")
    ─▶ clawdin_on_approval_decision(prompt_id, outcome) ─▶ capa BLE ─▶ Claude Desktop
+      approved → {"cmd":"permission","id":…,"decision":"once"}   denied → "deny"   needs_pc, no_decision → nada
 ```
 
 - Comandos destructivos (`rm -rf`, `git push --force`/`-f`, `git reset --hard`, `Remove-Item -Recurse`, `rd /s`, `del /f`, `format`, `mkfs`, `dd if=`, `:(){`, `> /dev/sd` y variantes cercanas, incluidos los alias de PowerShell y las líneas cortadas): el giro no aprueba, rechazar sí funciona. Un comando que no entra entero en el aparato, o que la PC marca como destructivo, también va a la compu.
 - Se ignoran toques y BOOT que empezaron antes de que el permiso estuviera 600 ms en pantalla de verdad (sin otro gesto encima, pantalla prendida).
 - Con un permiso pendiente no hay festejos; se postergan. De noche tampoco.
 - El modo bolsillo apaga la pantalla pero sigue procesando permisos y eventos.
+- La capa BLE vuelve a revisar antes de mandar `once`: nada destructivo, sólo el permiso pendiente, una vez, con el enlace cifrado.
 
 ## 5. La cara, cuadro por cuadro
 
@@ -266,7 +269,7 @@ Con esta config no se usan los servicios en China que trae xiaozhi-server de fá
 
 Qué se guarda:
 
-- **Aparato (NVS):** tokens acumulados y de hoy, festejos de hoy, si ya "nació", modo oficina/drama, brillo y volumen.
+- **Aparato (NVS):** tokens acumulados y de hoy, festejos de hoy, si ya "nació", modo oficina/drama, brillo y volumen. De Claude Desktop: el nombre y el dueño que manda, los aprobados y rechazados, y las claves de los emparejamientos BLE.
 - **Servidor:** nada de la charla entre sesiones (`Memory: nomem`); los WAV temporales se borran (`delete_audio: true`). Los logs (`tmp/server.log`) tienen los textos reconocidos. El Studio guarda la voz elegida, el firmware subido y la versión ofrecida por OTA.
 - **Navegador:** el token del Studio, sólo mientras está abierta la pestaña (`sessionStorage`), y el tema claro u oscuro.
 
@@ -277,6 +280,8 @@ Qué se guarda:
 | Mockup ↔ motor C++ | `firmware/face/test/run_tests.js` (paridad cuadro por cuadro) |
 | Motor ↔ director ↔ compositor | `firmware/clawdin/tests/test_face_integration.cc` |
 | Firmware ↔ headers de xiaozhi | `firmware/clawdin/tests/check_esp_sources.py` |
+| Protocolo BLE ↔ director (un permiso de punta a punta, destructivos) | `firmware/clawdin/tests/test_buddy_protocol.cc` |
+| Simulador de Claude Desktop ↔ núcleo BLE del firmware, UUIDs, config de las placas | `tools/ble/tests` |
 | Placa ↔ `scripts/build.py` de xiaozhi | `firmware/clawdin/tests/check_install.py` |
 | Intents ↔ herramientas MCP del firmware | `server/tests/test_integration_wiring.py` |
 | Emojis de Claude y de los intents ↔ emociones del director | `server/tests/test_integration_wiring.py` |

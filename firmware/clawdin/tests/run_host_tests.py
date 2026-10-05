@@ -27,11 +27,17 @@ SOURCES = [
     os.path.join(CLAWDIN, "director", "motion_classifier.cc"),
     os.path.join(CLAWDIN, "render", "frame_compositor.cc"),
     os.path.join(CLAWDIN, "render", "pixel_font.cc"),
+    os.path.join(CLAWDIN, "ble", "json_lite.cc"),
+    os.path.join(CLAWDIN, "ble", "line_assembler.cc"),
+    os.path.join(CLAWDIN, "ble", "buddy_protocol.cc"),
+    os.path.join(CLAWDIN, "ble", "pairing_overlay.cc"),
     os.path.join(HERE, "test_main.cc"),
     os.path.join(HERE, "test_director.cc"),
     os.path.join(HERE, "test_destructive.cc"),
     os.path.join(HERE, "test_motion.cc"),
     os.path.join(HERE, "test_compositor.cc"),
+    os.path.join(HERE, "test_ble_parts.cc"),
+    os.path.join(HERE, "test_buddy_protocol.cc"),
 ]
 
 # Relay MQTT (firmware/clawdin/relay, docs/relay.md): núcleo portable y los
@@ -50,6 +56,7 @@ SOURCES += [
 INCLUDES = [
     os.path.join(CLAWDIN, "director"),
     os.path.join(CLAWDIN, "render"),
+    os.path.join(CLAWDIN, "ble"),
     HERE,
     os.path.join(CLAWDIN, "relay"),
     GENERATED,

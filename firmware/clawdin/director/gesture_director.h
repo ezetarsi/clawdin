@@ -364,7 +364,9 @@ private:
     void PushAction(BoardAction action);
 
     void OpenPrompt(const BuddyPrompt& prompt, uint32_t now);
-    void ClosePrompt();
+    // remember=false: the link went away (BLE cut or silence), not an answer;
+    // if the PC sends the same prompt again after reconnecting, it reopens.
+    void ClosePrompt(bool remember = true);
     bool IdRecentlyClosed(const char* id) const;
     void RememberClosed(const char* id);
     bool TouchEligibleForPrompt(const TouchSession& session) const;

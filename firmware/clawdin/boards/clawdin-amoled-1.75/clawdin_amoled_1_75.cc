@@ -10,6 +10,7 @@
 //     do not abort on an I2C error (the bus is shared with touch, IMU, codec).
 //   - No PowerSaveTimer auto shutdown: pocket mode keeps notifications alive.
 //   - MCP tools for the pomodoro and the office/drama mode.
+//   - BLE "Hardware Buddy" link with Claude Desktop (ble/buddy_ble.cc).
 #include "wifi_board.h"
 #include "esp_lcd_co5300.h"
 
@@ -31,15 +32,17 @@
 
 #include <esp_lcd_touch_cst9217.h>
 
+#include "buddy_ble.h"
 #include "clawdin_face_display.h"
 #include "qmi8658.h"
 #include "relay_esp.h"
 
 #define TAG "ClawdinAmoled175"
 
-// Hook for the BLE buddy layer: define a non-weak version elsewhere to send
-// the device's decision back to Claude Desktop. outcome is "approved",
-// "denied", "no_decision" or "needs_pc".
+// Hook for the BLE buddy layer: ble/buddy_ble.cc defines the non-weak version
+// that sends the device's decision back to Claude Desktop (this one is only
+// linked in builds without NimBLE). outcome is "approved", "denied",
+// "no_decision" or "needs_pc".
 extern "C" __attribute__((weak)) void clawdin_on_approval_decision(const char* prompt_id,
                                                                    const char* outcome) {
     ESP_LOGI(TAG, "Approval decision without a BLE layer: %s -> %s", prompt_id, outcome);
@@ -387,6 +390,9 @@ public:
         InitializePowerSensing();
         InitializeButtons();
         InitializeTools();
+#if CLAWDIN_BUDDY_BLE
+        clawdin::StartBuddyBle(display_);
+#endif
         clawdin::relay::Start(display_);  // Claude Code over MQTT (docs/relay.md)
     }
 

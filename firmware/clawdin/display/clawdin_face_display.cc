@@ -13,6 +13,7 @@
 #include "application.h"
 #include "audio_codec.h"
 #include "board.h"
+#include "pairing_overlay.h"
 #include "pixel_font.h"
 #include "settings.h"
 
@@ -29,6 +30,7 @@ constexpr uint32_t kClockPollMs = 1000;
 constexpr uint32_t kVolumePollMs = 500;
 constexpr uint32_t kSaveEveryMs = 5 * 60 * 1000;
 constexpr const char* kNvsNamespace = "clawdin";
+constexpr int kPairingMinBrightness = 60;  // the passkey must be readable (pocket, night)
 
 VoiceState MapState(DeviceState state) {
     switch (state) {
@@ -317,6 +319,11 @@ void ClawdinFaceDisplay::OnBuddyDisconnected() {
     director_.OnBuddyDisconnected(NowMs());
 }
 
+int ClawdinFaceDisplay::BuddyLevel() {
+    DisplayLockGuard lock(this);
+    return director_.level();
+}
+
 void ClawdinFaceDisplay::StartPomodoro(int minutes) {
     DisplayLockGuard lock(this);
     const uint32_t ms = minutes > 0 ? static_cast<uint32_t>(minutes) * 60000u : 0u;
@@ -455,6 +462,9 @@ void ClawdinFaceDisplay::RenderLoop() {
 
             // Without DMA buffers nothing can be drawn: keep the panel dark.
             target = band_buf_[0] != nullptr ? director_.BrightnessPercent(now) : 0;
+            if (band_buf_[0] != nullptr && pairing_passkey_.load() >= 0 && target < kPairingMinBrightness) {
+                target = kPairingMinBrightness;
+            }
             if (target > 0 && !screen_on_) {
                 screen_on_ = true;
                 compositor_.ForceFullRedraw();  // the panel RAM may be stale
@@ -563,7 +573,11 @@ void ClawdinFaceDisplay::RecordFrame(uint32_t now, bool pixels) {
     face_.render(now, FaceFill, &target);
 
     char ascii[256];
-    if (IsSystemTextState(last_voice_)) {
+    const int32_t passkey = pairing_passkey_.load();
+    if (passkey >= 0) {
+        // Pairing wins over every banner: the user is typing this number.
+        AddPairingOverlay(&compositor_, static_cast<uint32_t>(passkey), orbit_dx, orbit_dy);
+    } else if (IsSystemTextState(last_voice_)) {
         const std::string& text = system_text_.empty() ? status_text_ : system_text_;
         if (!text.empty() && font::ToBannerAscii(text.c_str(), ascii, sizeof(ascii)) > 0) {
             BannerStyle style;
@@ -580,7 +594,7 @@ void ClawdinFaceDisplay::RecordFrame(uint32_t now, bool pixels) {
             AddBanner(&compositor_, ascii, style);
         }
     }
-    if (!notification_text_.empty() && static_cast<int32_t>(notification_until_ - now) > 0) {
+    if (passkey < 0 && !notification_text_.empty() && static_cast<int32_t>(notification_until_ - now) > 0) {
         if (font::ToBannerAscii(notification_text_.c_str(), ascii, sizeof(ascii)) > 0) {
             BannerStyle style;
             style.y_top = 376 + orbit_dy;

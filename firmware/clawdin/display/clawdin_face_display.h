@@ -102,6 +102,11 @@ public:
     void OnBuddyTokens(uint64_t output_tokens_total);
     void OnBuddyCommandFailed();
     void OnBuddyDisconnected();
+    // BLE pairing: the 6-digit passkey over the face (pairing_overlay.h),
+    // with the screen lit, until HidePairingPasskey(). Lock-free (atomic).
+    void ShowPairingPasskey(uint32_t passkey) { pairing_passkey_.store(static_cast<int32_t>(passkey % 1000000u)); }
+    void HidePairingPasskey() { pairing_passkey_.store(-1); }
+    int BuddyLevel();  // for the BLE status ("lvl")
 
     // ---- Modes and timers (MCP tools) -----------------------------------------
     void StartPomodoro(int minutes);
@@ -179,6 +184,7 @@ private:
     float touch_y_ = 12.0f;
 
     std::atomic<uint8_t> user_brightness_{75};
+    std::atomic<int32_t> pairing_passkey_{-1};  // -1: no pairing in progress
 
     // BOOT edges: single producer (esp_timer task), single consumer (face task).
     struct BootEdge {

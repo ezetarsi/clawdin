@@ -53,9 +53,11 @@ int esp_log_stub(const char* tag, const char* fmt, ...) __attribute__((format(pr
 #define ESP_LOGV(tag, fmt, ...) esp_log_stub(tag, fmt, ##__VA_ARGS__)
 """,
     "esp_system.h": """#pragma once
+#include <stdint.h>
 #include "esp_err.h"
 [[noreturn]] void esp_system_abort(const char* details);
 void esp_restart(void);
+uint32_t esp_get_free_heap_size(void);
 """,
     "esp_heap_caps.h": """#pragma once
 #include <stddef.h>
@@ -66,6 +68,8 @@ void esp_restart(void);
 #define MALLOC_CAP_INTERNAL (1 << 11)
 void* heap_caps_malloc(size_t size, uint32_t caps);
 void heap_caps_free(void* ptr);
+size_t heap_caps_get_free_size(uint32_t caps);
+size_t heap_caps_get_largest_free_block(uint32_t caps);
 """,
     "esp_random.h": """#pragma once
 #include <stdint.h>
@@ -109,6 +113,8 @@ void vTaskDelete(TaskHandle_t task);
 TickType_t xTaskGetTickCount(void);
 BaseType_t xTaskDelayUntil(TickType_t* previous_wake, TickType_t increment);
 void vTaskDelay(TickType_t ticks);
+TaskHandle_t xTaskGetHandle(const char* name);
+UBaseType_t uxTaskGetStackHighWaterMark(TaskHandle_t task);
 """,
     "freertos/semphr.h": """#pragma once
 #include "FreeRTOS.h"
@@ -120,6 +126,21 @@ void vSemaphoreDelete(SemaphoreHandle_t sem);
 """,
     "freertos/event_groups.h": """#pragma once
 typedef struct EventGroupDef_t* EventGroupHandle_t;
+""",
+    "freertos/queue.h": """#pragma once
+#include "FreeRTOS.h"
+typedef struct QueueDefinition* QueueHandle_t;
+QueueHandle_t xQueueCreate(UBaseType_t length, UBaseType_t item_size);
+BaseType_t xQueueSend(QueueHandle_t queue, const void* item, TickType_t ticks);
+BaseType_t xQueueReceive(QueueHandle_t queue, void* item, TickType_t ticks);
+""",
+    # La config de ESP-IDF: con Bluetooth y NimBLE, como el config.json de las
+    # placas. -DCLAWDIN_STUB_WITHOUT_BT prueba el firmware sin BLE.
+    "sdkconfig.h": """#pragma once
+#ifndef CLAWDIN_STUB_WITHOUT_BT
+#define CONFIG_BT_ENABLED 1
+#define CONFIG_BT_NIMBLE_ENABLED 1
+#endif
 """,
     "driver/gpio.h": """#pragma once
 typedef enum {
@@ -373,6 +394,309 @@ void cJSON_free(void* object);
 int mbedtls_base64_encode(unsigned char* dst, size_t dlen, size_t* olen, const unsigned char* src,
                           size_t slen);
 """,
+    # ---- NimBLE (esp-nimble 139cada0, el de ESP-IDF v6.1): sólo lo que usa ble/buddy_ble.cc,
+    # con los mismos nombres, tipos y orden de campos que los headers de verdad ----
+    "nimble/ble.h": """#pragma once
+#include <stdint.h>
+typedef struct { uint8_t type; uint8_t val[6]; } ble_addr_t;
+enum ble_error_codes { BLE_ERR_REM_USER_CONN_TERM = 0x13 };
+""",
+    "host/ble_uuid.h": """#pragma once
+#include <stdint.h>
+enum { BLE_UUID_TYPE_16 = 16, BLE_UUID_TYPE_32 = 32, BLE_UUID_TYPE_128 = 128 };
+typedef struct { uint8_t type; } ble_uuid_t;
+typedef struct { ble_uuid_t u; uint16_t value; } ble_uuid16_t;
+typedef struct { ble_uuid_t u; uint32_t value; } ble_uuid32_t;
+typedef struct { ble_uuid_t u; uint8_t value[16]; } ble_uuid128_t;
+#define BLE_UUID128_INIT(uuid128...)    \\
+    {                                   \\
+        .u = {                          \\
+            .type = BLE_UUID_TYPE_128,  \\
+        },                              \\
+        .value = { uuid128 },           \\
+    }
+""",
+    "host/ble_hs.h": """#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include "nimble/ble.h"
+#include "host/ble_uuid.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+#define BLE_HS_FOREVER INT32_MAX
+#define BLE_HS_CONN_HANDLE_NONE 0xffff
+#define BLE_HS_EALREADY 2
+#define BLE_HS_ENOMEM 6
+#define BLE_ATT_ERR_INSUFFICIENT_AUTHEN 0x05
+#define BLE_ATT_ERR_UNLIKELY 0x0e
+#define BLE_ATT_ERR_INSUFFICIENT_RES 0x11
+struct os_mbuf;
+/* os_mbuf.h: OS_MBUF_PKTLEN lee el header del paquete; acá alcanza con el tipo. */
+uint16_t clawdin_stub_os_mbuf_pktlen(const struct os_mbuf* om);
+#define OS_MBUF_PKTLEN(__om) clawdin_stub_os_mbuf_pktlen(__om)
+int os_mbuf_copydata(const struct os_mbuf* m, int off, int len, void* dst);
+struct os_mbuf* ble_hs_mbuf_from_flat(const void* buf, uint16_t len);
+int ble_hs_mbuf_to_flat(const struct os_mbuf* om, void* flat, uint16_t max_len, uint16_t* out_copy_len);
+/* ble_gatt.h */
+#define BLE_GATT_ACCESS_OP_READ_CHR 0
+#define BLE_GATT_ACCESS_OP_WRITE_CHR 1
+#define BLE_GATT_CHR_F_READ 0x00000002
+#define BLE_GATT_CHR_F_WRITE_NO_RSP 0x00000004
+#define BLE_GATT_CHR_F_WRITE 0x00000008
+#define BLE_GATT_CHR_F_NOTIFY 0x00000010
+#define BLE_GATT_CHR_F_WRITE_ENC 0x00001000
+#define BLE_GATT_CHR_F_WRITE_AUTHEN 0x00002000
+#define BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC 0x00008000
+#define BLE_GATT_CHR_F_NOTIFY_INDICATE_AUTHEN 0x00010000
+#define BLE_GATT_SVC_TYPE_PRIMARY 1
+struct ble_gatt_access_ctxt;
+typedef int ble_gatt_access_fn(uint16_t conn_handle, uint16_t attr_handle,
+                               struct ble_gatt_access_ctxt* ctxt, void* arg);
+typedef uint32_t ble_gatt_chr_flags;
+struct ble_gatt_dsc_def;
+struct ble_gatt_cpfd;
+struct ble_gatt_chr_def {
+    const ble_uuid_t* uuid;
+    ble_gatt_access_fn* access_cb;
+    void* arg;
+    struct ble_gatt_dsc_def* descriptors;
+    ble_gatt_chr_flags flags;
+    uint8_t min_key_size;
+    uint16_t* val_handle;
+    struct ble_gatt_cpfd* cpfd;
+};
+struct ble_gatt_svc_def {
+    uint8_t type;
+    const ble_uuid_t* uuid;
+    const struct ble_gatt_svc_def** includes;
+    const struct ble_gatt_chr_def* characteristics;
+};
+struct ble_gatt_access_ctxt {
+    uint8_t op;
+    struct os_mbuf* om;
+    union { const struct ble_gatt_chr_def* chr; const struct ble_gatt_dsc_def* dsc; };
+};
+int ble_gatts_count_cfg(const struct ble_gatt_svc_def* defs);
+int ble_gatts_add_svcs(const struct ble_gatt_svc_def* svcs);
+int ble_gatts_notify_custom(uint16_t conn_handle, uint16_t att_handle, struct os_mbuf* om);
+/* ble_sm.h */
+#define BLE_SM_PAIR_KEY_DIST_ENC 0x01
+#define BLE_SM_PAIR_KEY_DIST_ID 0x02
+#define BLE_SM_IO_CAP_DISP_ONLY 0x00
+#define BLE_SM_IOACT_DISP 3
+struct ble_sm_sc_oob_data;
+struct ble_sm_io {
+    uint8_t action;
+    union {
+        uint32_t passkey;
+        uint8_t oob[16];
+        uint8_t numcmp_accept;
+        struct { struct ble_sm_sc_oob_data* local; struct ble_sm_sc_oob_data* remote; } oob_sc_data;
+    };
+};
+int ble_sm_inject_io(uint16_t conn_handle, struct ble_sm_io* pkey);
+/* ble_gap.h */
+#define BLE_GAP_EVENT_CONNECT 0
+#define BLE_GAP_EVENT_DISCONNECT 1
+#define BLE_GAP_EVENT_ADV_COMPLETE 9
+#define BLE_GAP_EVENT_ENC_CHANGE 10
+#define BLE_GAP_EVENT_PASSKEY_ACTION 11
+#define BLE_GAP_EVENT_SUBSCRIBE 14
+#define BLE_GAP_EVENT_MTU 15
+#define BLE_GAP_EVENT_REPEAT_PAIRING 17
+#define BLE_GAP_REPEAT_PAIRING_RETRY 1
+#define BLE_GAP_REPEAT_PAIRING_IGNORE 2
+#define BLE_GAP_CONN_MODE_UND 2
+#define BLE_GAP_DISC_MODE_GEN 2
+struct ble_gap_sec_state {
+    unsigned encrypted : 1;
+    unsigned authenticated : 1;
+    unsigned bonded : 1;
+    unsigned key_size : 5;
+    unsigned authorize : 1;
+};
+struct ble_gap_adv_params {
+    uint8_t conn_mode;
+    uint8_t disc_mode;
+    uint16_t itvl_min;
+    uint16_t itvl_max;
+    uint8_t channel_map;
+    uint8_t filter_policy;
+    uint8_t high_duty_cycle : 1;
+};
+struct ble_gap_conn_desc {
+    struct ble_gap_sec_state sec_state;
+    ble_addr_t our_id_addr;
+    ble_addr_t peer_id_addr;
+    ble_addr_t our_ota_addr;
+    ble_addr_t peer_ota_addr;
+    uint16_t conn_handle;
+    uint16_t conn_itvl;
+    uint16_t conn_latency;
+    uint16_t supervision_timeout;
+    uint8_t role;
+    uint8_t master_clock_accuracy;
+};
+struct ble_gap_passkey_params { uint8_t action; uint32_t numcmp; };
+struct ble_gap_repeat_pairing {
+    uint16_t conn_handle;
+    uint8_t cur_key_size;
+    uint8_t cur_authenticated : 1;
+    uint8_t cur_sc : 1;
+    uint8_t new_key_size;
+    uint8_t new_authenticated : 1;
+    uint8_t new_sc : 1;
+    uint8_t new_bonding : 1;
+};
+struct ble_gap_event {
+    uint8_t type;
+    union {
+        struct { int status; uint16_t conn_handle; } connect;
+        struct { int reason; struct ble_gap_conn_desc conn; } disconnect;
+        struct { int reason; } adv_complete;
+        struct { int status; uint16_t conn_handle; } enc_change;
+        struct { struct ble_gap_passkey_params params; uint16_t conn_handle; } passkey;
+        struct {
+            uint16_t conn_handle;
+            uint16_t attr_handle;
+            uint8_t reason;
+            uint8_t prev_notify : 1;
+            uint8_t cur_notify : 1;
+            uint8_t prev_indicate : 1;
+            uint8_t cur_indicate : 1;
+        } subscribe;
+        struct { uint16_t conn_handle; uint16_t channel_id; uint16_t value; } mtu;
+        struct ble_gap_repeat_pairing repeat_pairing;
+    };
+};
+typedef int ble_gap_event_fn(struct ble_gap_event* event, void* arg);
+struct ble_hs_adv_fields;
+int ble_gap_conn_find(uint16_t handle, struct ble_gap_conn_desc* out_desc);
+int ble_gap_adv_start(uint8_t own_addr_type, const ble_addr_t* direct_addr, int32_t duration_ms,
+                      const struct ble_gap_adv_params* adv_params, ble_gap_event_fn* cb, void* cb_arg);
+int ble_gap_adv_set_fields(const struct ble_hs_adv_fields* rsp_fields);
+int ble_gap_adv_rsp_set_fields(const struct ble_hs_adv_fields* rsp_fields);
+int ble_gap_terminate(uint16_t conn_handle, uint8_t hci_reason);
+int ble_gap_security_initiate(uint16_t conn_handle);
+struct ble_gap_upd_params {
+    uint16_t itvl_min;
+    uint16_t itvl_max;
+    uint16_t latency;
+    uint16_t supervision_timeout;
+    uint16_t min_ce_len;
+    uint16_t max_ce_len;
+};
+int ble_gap_update_params(uint16_t conn_handle, const struct ble_gap_upd_params* params);
+/* ble_hs_adv.h (los primeros campos, en el mismo orden) */
+#define BLE_HS_ADV_F_DISC_GEN 0x02
+#define BLE_HS_ADV_F_BREDR_UNSUP 0x04
+#define BLE_HS_ADV_TX_PWR_LVL_AUTO (-128)
+struct ble_hs_adv_fields {
+    uint8_t flags;
+    const ble_uuid16_t* uuids16;
+    uint8_t num_uuids16;
+    unsigned uuids16_is_complete : 1;
+    const ble_uuid32_t* uuids32;
+    uint8_t num_uuids32;
+    unsigned uuids32_is_complete : 1;
+    const ble_uuid128_t* uuids128;
+    uint8_t num_uuids128;
+    unsigned uuids128_is_complete : 1;
+    const uint8_t* name;
+    uint8_t name_len;
+    unsigned name_is_complete : 1;
+    int8_t tx_pwr_lvl;
+    unsigned tx_pwr_lvl_is_present : 1;
+};
+/* ble_store.h */
+struct ble_store_status_event;
+typedef int ble_store_status_fn(struct ble_store_status_event* event, void* arg);
+int ble_store_clear(void);
+int ble_store_util_status_rr(struct ble_store_status_event* event, void* arg);
+int ble_store_util_delete_peer(const ble_addr_t* peer_id_addr);
+/* ble_hs_id.h */
+int ble_hs_id_infer_auto(int privacy, uint8_t* out_addr_type);
+/* ble_hs.h (los campos que se usan; el struct real tiene más) */
+typedef void ble_hs_reset_fn(int reason);
+typedef void ble_hs_sync_fn(void);
+struct ble_hs_cfg {
+    void* gatts_register_cb;
+    void* gatts_register_arg;
+    uint8_t sm_io_cap;
+    unsigned sm_oob_data_flag : 1;
+    unsigned sm_bonding : 1;
+    unsigned sm_mitm : 1;
+    unsigned sm_sc : 1;
+    unsigned sm_sc_only : 1;
+    uint8_t sm_sec_lvl;
+    unsigned sm_keypress : 1;
+    uint8_t eatt;
+    uint8_t sm_our_key_dist;
+    uint8_t sm_their_key_dist;
+    uint8_t gatt_use_cache;
+    ble_hs_reset_fn* reset_cb;
+    ble_hs_sync_fn* sync_cb;
+    ble_store_status_fn* store_status_cb;
+    void* store_status_arg;
+};
+extern struct ble_hs_cfg ble_hs_cfg;
+#ifdef __cplusplus
+}
+#endif
+""",
+    "host/util/util.h": """#pragma once
+#ifdef __cplusplus
+extern "C" {
+#endif
+int ble_hs_util_ensure_addr(int prefer_random);
+#ifdef __cplusplus
+}
+#endif
+""",
+    "nimble/nimble_port.h": """#pragma once
+#include "esp_err.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+esp_err_t nimble_port_init(void);
+esp_err_t nimble_port_deinit(void);
+void nimble_port_run(void);
+int nimble_port_stop(void);
+#ifdef __cplusplus
+}
+#endif
+""",
+    "nimble/nimble_port_freertos.h": """#pragma once
+#include "freertos/task.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+void nimble_port_freertos_init(TaskFunction_t host_task_fn);
+void nimble_port_freertos_deinit(void);
+#ifdef __cplusplus
+}
+#endif
+""",
+    "services/gap/ble_svc_gap.h": """#pragma once
+#ifdef __cplusplus
+extern "C" {
+#endif
+void ble_svc_gap_init(void);
+int ble_svc_gap_device_name_set(const char* name);
+#ifdef __cplusplus
+}
+#endif
+""",
+    "services/gatt/ble_svc_gatt.h": """#pragma once
+#ifdef __cplusplus
+extern "C" {
+#endif
+void ble_svc_gatt_init(void);
+#ifdef __cplusplus
+}
+#endif
+""",
     # ---- xiaozhi stubs (only what Clawdin uses, signatures copied from the real headers) ----
     "application.h": """#pragma once
 #include <functional>
@@ -476,6 +800,11 @@ TARGETS = [
     os.path.join(CLAWDIN, "director", "motion_classifier.cc"),
     os.path.join(CLAWDIN, "render", "frame_compositor.cc"),
     os.path.join(CLAWDIN, "render", "pixel_font.cc"),
+    os.path.join(CLAWDIN, "ble", "json_lite.cc"),
+    os.path.join(CLAWDIN, "ble", "line_assembler.cc"),
+    os.path.join(CLAWDIN, "ble", "buddy_protocol.cc"),
+    os.path.join(CLAWDIN, "ble", "pairing_overlay.cc"),
+    os.path.join(CLAWDIN, "ble", "buddy_ble.cc"),
 ]
 
 # Relay MQTT (docs/relay.md): sus stubs (esp-mqtt, PSA, consola, NVS...) y sus fuentes.
@@ -506,6 +835,7 @@ def main() -> int:
         os.path.join(CLAWDIN, "render"),
         os.path.join(CLAWDIN, "display"),
         os.path.join(CLAWDIN, "drivers"),
+        os.path.join(CLAWDIN, "ble"),
         os.path.join(FIRMWARE, "face", "include"),
         XIAOZHI_MAIN,
         os.path.join(XIAOZHI_MAIN, "display"),
@@ -543,6 +873,14 @@ def main() -> int:
             name = os.path.relpath(src, CLAWDIN)
             print(f"  {'OK   ' if rc == 0 else 'FALLO'} {name}")
             failed += rc != 0
+    # La capa BLE y la placa en un firmware sin Bluetooth (sdkconfig sin NimBLE).
+    print("== sin Bluetooth (CONFIG_BT_NIMBLE_ENABLED apagado)")
+    for src in (os.path.join(CLAWDIN, "ble", "buddy_ble.cc"),
+                os.path.join(CLAWDIN, "boards", "clawdin-amoled-1.75", "clawdin_amoled_1_75.cc")):
+        obj = os.path.join(objdir, "sin_bt_" + os.path.splitext(os.path.basename(src))[0] + ".o")
+        rc = subprocess.run(base + ["-DCLAWDIN_STUB_WITHOUT_BT=1", src, "-o", obj]).returncode
+        print(f"  {'OK   ' if rc == 0 else 'FALLO'} {os.path.relpath(src, CLAWDIN)}")
+        failed += rc != 0
     print("Todo compila (solo sintaxis y tipos)." if failed == 0 else f"{failed} fallas.")
     return 0 if failed == 0 else 1
 

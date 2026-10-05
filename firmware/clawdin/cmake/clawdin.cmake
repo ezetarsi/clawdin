@@ -17,7 +17,7 @@
 # reports and what xiaozhi-server's OTA matches) from that folder's config.json.
 #
 # Expected layout inside the xiaozhi checkout:
-#   main/clawdin/        <- firmware/clawdin  (director, render, display, drivers)
+#   main/clawdin/        <- firmware/clawdin  (director, render, display, drivers, ble)
 #   main/clawdin_face/   <- firmware/face     (include/, src/)
 #   main/boards/clawdin-amoled-1.75/   <- firmware/clawdin/boards/clawdin-amoled-1.75
 #   main/boards/clawdin-amoled-1.75c/  <- the same files + boards/clawdin-amoled-1.75c/config.json
@@ -47,6 +47,13 @@ list(APPEND SOURCES
     "${CLAWDIN_DIR}/display/face_bridge.cc"
     "${CLAWDIN_DIR}/display/clawdin_face_display.cc"
     "${CLAWDIN_DIR}/drivers/qmi8658.cc"
+    # BLE with Claude Desktop: the portable protocol and the NimBLE glue
+    # (buddy_ble.cc compiles to a no-op without CONFIG_BT_NIMBLE_ENABLED).
+    "${CLAWDIN_DIR}/ble/json_lite.cc"
+    "${CLAWDIN_DIR}/ble/line_assembler.cc"
+    "${CLAWDIN_DIR}/ble/buddy_protocol.cc"
+    "${CLAWDIN_DIR}/ble/pairing_overlay.cc"
+    "${CLAWDIN_DIR}/ble/buddy_ble.cc"
     ${CLAWDIN_FACE_SOURCES}
 )
 
@@ -67,5 +74,6 @@ list(APPEND INCLUDE_DIRS
     "${CLAWDIN_DIR}/display"
     "${CLAWDIN_DIR}/drivers"
     "${CLAWDIN_DIR}/relay"
+    "${CLAWDIN_DIR}/ble"
     "${CLAWDIN_FACE_DIR}/include"
 )
