@@ -8,11 +8,13 @@ Rutas (JSON, ver README.md):
     GET  /api/firmware/versions
     POST /api/firmware/upload            multipart: merged, app, version_json
     GET  /api/firmware/ota-target        POST /api/firmware/ota-target {version}
+    POST /api/voice/ticket               GET  /api/voice/ws?ticket=... (WebSocket, ver voice_bridge.py)
     GET  /files/firmware/<versión>/<clave>/<merged.bin|app.bin|manifest.json>
     GET  /files/voices/<voz>.mp3
     GET  /...                            la página del Studio (STUDIO_STATIC_DIR)
 
-Todo lo de /api pide ``Authorization: Bearer <STUDIO_TOKEN>`` salvo /api/health.
+Todo lo de /api pide ``Authorization: Bearer <STUDIO_TOKEN>`` salvo /api/health y
+/api/voice/ws, que pide el ticket de un solo uso de /api/voice/ticket.
 /files y la página son públicos y de sólo lectura: ``<audio>`` y ESP Web Tools
 piden esas URLs sin encabezados. La <clave> del firmware (32 caracteres del
 sha256 de la app) sólo sale de /api/firmware/versions: no se puede adivinar.
@@ -40,9 +42,10 @@ from .config import StudioConfig
 from .firmware import UPLOAD_FIELDS, FirmwareError, FirmwareStore
 from .security import FailureLimiter, bearer_token, client_key, origin_allowed, safe_resolve, token_matches
 from .settings_store import SettingsError, SettingsStore
+from .voice_bridge import VOICE_TICKET_PATH, VOICE_WS_PATH, VoiceBridge
 from .voices import SampleUnavailable, VoiceSamples, catalog
 
-__all__ = ["create_app", "CONFIG_KEY", "FIRMWARE_KEY", "LIMITER_KEY", "SETTINGS_KEY", "VOICES_KEY"]
+__all__ = ["create_app", "CONFIG_KEY", "FIRMWARE_KEY", "LIMITER_KEY", "SETTINGS_KEY", "VOICES_KEY", "VOICE_BRIDGE_KEY"]
 
 log = logging.getLogger("clawdin.studio")
 
@@ -51,6 +54,7 @@ SETTINGS_KEY = web.AppKey("clawdin_studio_settings", SettingsStore)
 FIRMWARE_KEY = web.AppKey("clawdin_studio_firmware", FirmwareStore)
 VOICES_KEY = web.AppKey("clawdin_studio_voices", VoiceSamples)
 LIMITER_KEY = web.AppKey("clawdin_studio_limiter", FailureLimiter)
+VOICE_BRIDGE_KEY = web.AppKey("clawdin_studio_voice_bridge", VoiceBridge)
 
 JSON_BODY_LIMIT = 64 * 1024
 UPLOAD_CHUNK = 256 * 1024
@@ -106,6 +110,9 @@ CSP_PAGE = "; ".join((
 # iframe de la propia página: ahí el marco se permite, sólo desde el mismo origen.
 CSP_FACE = CSP_PAGE.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'").replace(
     "frame-ancestors 'none'", "frame-ancestors 'self'")
+# Qué puede usar la página del navegador: el micrófono sólo el propio Studio (Hablar),
+# Web Serial y Web USB quedan como vienen (sólo el propio origen) y lo demás, nadie.
+PERMISSIONS_POLICY = "microphone=(self), camera=(), geolocation=(), payment=(), display-capture=()"
 # /api y /files no son páginas: no cargan nada.
 CSP_NONE = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
 
@@ -175,6 +182,7 @@ async def security_headers_middleware(request: web.Request, handler):
     else:
         response.headers.setdefault("Content-Security-Policy", CSP_FACE if face else CSP_PAGE)
         response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        response.headers.setdefault("Permissions-Policy", PERMISSIONS_POLICY)
     if _is_api(path):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -249,6 +257,8 @@ async def auth_middleware(request: web.Request, handler):
         return await handler(request)
     if path == "/api/health" and request.method in ("GET", "HEAD"):
         return await handler(request)
+    if path == VOICE_WS_PATH and request.method == "GET":
+        return await handler(request)  # el navegador no manda Authorization en un WebSocket: va con ticket
 
     config = request.app[CONFIG_KEY]
     limiter = request.app[LIMITER_KEY]
@@ -474,6 +484,7 @@ def create_app(
     )
     app[VOICES_KEY] = VoiceSamples(config.voices_cache_dir, config.samples_dir, renderer=voice_renderer, clock=clock)
     app[LIMITER_KEY] = FailureLimiter(config.auth_max_failures, config.auth_window_seconds, clock=clock)
+    app[VOICE_BRIDGE_KEY] = voice = VoiceBridge(config, clock=clock)
 
     router = app.router
     router.add_get("/api/health", health)
@@ -484,6 +495,8 @@ def create_app(
     router.add_post("/api/firmware/upload", upload_firmware)
     router.add_get("/api/firmware/ota-target", get_ota_target)
     router.add_post("/api/firmware/ota-target", set_ota_target)
+    router.add_post(VOICE_TICKET_PATH, voice.handle_ticket)
+    router.add_get(VOICE_WS_PATH, voice.handle_ws)
     router.add_route("*", "/api/{tail:.*}", api_not_found)
     router.add_get("/files/firmware/{version}/{key}/{name}", firmware_file)
     router.add_get("/files/voices/{name}", voice_sample)
@@ -491,4 +504,5 @@ def create_app(
     router.add_get("/{tail:.*}", static_file)
 
     app.on_startup.append(_on_startup)
+    app.on_shutdown.append(voice.shutdown)
     return app

@@ -147,6 +147,8 @@ export function connectFace(iframe, win = globalThis.window) {
   return {
     setGesture: (id) => send({ type: 'clawdin:gesture', id }),
     cycle: () => send({ type: 'clawdin:cycle' }),
+    /** Quieta entre gesto y gesto, para movimiento reducido (ver face/preview.js). */
+    still: () => send({ type: 'clawdin:still' }),
     onReady(fn) {
       if (ready) fn(gestures);
       else readyListeners.push(fn);

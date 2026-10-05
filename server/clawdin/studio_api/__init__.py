@@ -10,6 +10,8 @@ Módulos:
 * ``security``: token Bearer, límite de intentos fallidos, rutas seguras, origen.
 * ``firmware``: versiones de firmware, validación de imágenes ESP32 y el OTA.
 * ``voices``: catálogo de voces y muestras.
+* ``voice_bridge``: Hablar desde el navegador (tickets y el puente WebSocket con xiaozhi-server).
+* ``access_log``: log de acceso sin la query de las URLs.
 * ``app``: la aplicación aiohttp (``create_app``).
 * ``testing``: imágenes ESP32 falsas y ayudas para los tests.
 

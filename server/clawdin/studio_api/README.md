@@ -46,6 +46,8 @@ En el VPS corre como un servicio más de Docker Compose, con la misma imagen que
 | `STUDIO_EXPECTED_OTA_URL` | La URL de OTA de este servidor: el firmware que se sube tiene que traer esa (`CONFIG_OTA_URL`). | `https://<CLAWDIN_DOMAIN>/xiaozhi/ota/`, o la base de `CLAWDIN_VISION_URL` con `/xiaozhi/ota/` |
 | `CLAWDIN_TTS_PRESET` | La voz cuando el Studio no eligió ninguna (la misma variable del server de voz). | `timido_tomas` |
 | `CLAWDIN_DOMAIN`, `CLAWDIN_VISION_URL` | La URL que el OTA le da al aparato y la URL de OTA de este servidor. Sin ninguna (ni `STUDIO_EXPECTED_OTA_URL`), el Studio no acepta firmware (503). | — |
+| `STUDIO_VOICE_WS_URL`, `STUDIO_VOICE_OTA_URL` | Hablar desde el navegador: el websocket y el OTA de xiaozhi-server por la red interna (`none` en el websocket apaga Hablar; en el OTA, no pide token). Ver [docs/hablar.md](../../../docs/hablar.md). | `ws://xiaozhi:8000/xiaozhi/v1/`, `http://xiaozhi:8003/xiaozhi/ota/` |
+| `STUDIO_VOICE_DEVICE_ID`, `STUDIO_VOICE_MAX_SECONDS`, `STUDIO_VOICE_IDLE_SECONDS` | El `Device-Id` del aparato virtual del Studio, la duración máxima de una charla y cuánto aguanta sin mensajes. | `02:00:00:c1:a7:d1`, `600`, `120` |
 
 El TTS (dentro de xiaozhi-server) busca los ajustes en `STUDIO_SETTINGS_FILE`, después en `$STUDIO_DATA_DIR/settings.json` y si no en `data/studio/settings.json` relativo a su carpeta de trabajo, que en Docker es `/opt/xiaozhi-esp32-server/data/studio/settings.json`. Por eso **no conviene poner `STUDIO_DATA_DIR` en el `.env` compartido** si el Studio monta el volumen en otra ruta: alcanza con montarlo en la misma ruta que xiaozhi-server.
 
@@ -63,6 +65,8 @@ Todo es JSON. Todo lo de `/api` pide `Authorization: Bearer <STUDIO_TOKEN>`, sal
 | `POST /api/firmware/upload` | Multipart con `merged` (la imagen completa, `merged-binary.bin`), `app` (la app sola, `xiaozhi.bin`) y `version_json` (el `version.json` del build). También acepta `merged_bin`, `app_bin` y `version`. Devuelve 201 con la versión, como en la lista. |
 | `GET /api/firmware/ota-target` | La versión que se ofrece por OTA: `{"version", "board", "file", "sha256", "updated_at", "device_url", "expected_ota_url"}`, o todo en `null` salvo `expected_ota_url` (la URL de OTA que tiene que traer el firmware: la página la controla antes de subir). |
 | `POST /api/firmware/ota-target` | `{"version": "1.2.0"}` (y opcionalmente `"board"`, que tiene que coincidir). `{"version": null}` deja de ofrecer. |
+| `POST /api/voice/ticket` | Ticket de un solo uso para Hablar: `{"ticket", "expires_in": 30, "path": "/api/voice/ws", "max_seconds", "idle_seconds"}`. 409 si ya hay una charla abierta, 503 si Hablar está apagado. |
+| `GET /api/voice/ws?ticket=…` | WebSocket de Hablar: sin `Authorization` (el navegador no lo puede mandar), con el ticket; lo puentea a xiaozhi-server. Ver `voice_bridge.py` y [docs/hablar.md](../../../docs/hablar.md). |
 | `GET /files/firmware/<versión>/<clave>/merged.bin`, `app.bin`, `manifest.json` | Sin token (ESP Web Tools no manda encabezados). La `<clave>` son los primeros 32 caracteres del sha256 de la app: sólo sale de `/api/firmware/versions`, así que no se pueden bajar recorriendo números de versión. Sin la clave (o con otra) es 404. El manifiesto es el de ESP Web Tools (`chipFamily: ESP32-S3`, `merged.bin` en el offset 0). `version.json` (changelog y commits) no se sirve. |
 | `GET /files/voices/<id>.mp3` | La muestra de cada voz. Pública: la pide un `<audio>`. |
 

@@ -6,9 +6,11 @@
 //     {type: 'clawdin:gesture', id}   muestra ese gesto y corta la ronda
 //     {type: 'clawdin:cycle'}         vuelve a la ronda
 //     {type: 'clawdin:theme', theme}  'light' o 'dark' (también ?tema=claro)
+//     {type: 'clawdin:still'}         quieta: cada gesto se dibuja un ratito y se
+//                                     congela (sin parpadeo); para movimiento reducido
 //   y al cargar avisa {type: 'clawdin:ready', gestures: [{id, label, category}]}.
 //
-// Es un script clásico a propósito: usa GL, GM y play() de face.js.
+// Es un script clásico a propósito: usa GL, GM, play() y nb (el próximo parpadeo) de face.js.
 (function () {
   'use strict';
   var params = new URLSearchParams(location.search);
@@ -20,11 +22,37 @@
   var timer = null;
   var index = 0;
 
+  // Modo quieto: face.js pide cada cuadro con requestAnimationFrame. Pasado el
+  // ratito de acomodarse, el pedido queda guardado y no se dibuja más hasta el
+  // próximo gesto (o cambio de tema). Un gesto de una vez se deja terminar.
+  var SETTLE_MS = 600;
+  var still = false;
+  var settleUntil = 0;
+  var parked = null;
+  var nativeFrame = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = function (fn) {
+    if (!still || performance.now() < settleUntil) return nativeFrame(fn);
+    parked = fn;
+    return 0;
+  };
+
+  function wake(ms) {
+    settleUntil = Math.max(settleUntil, performance.now() + ms);
+    if (parked) {
+      var fn = parked;
+      parked = null;
+      nativeFrame(fn);
+    }
+  }
+
   if (compact) document.documentElement.classList.add('compacto');
   if (params.get('tema') === 'claro') document.documentElement.setAttribute('data-theme', 'light');
 
   function show(id) {
-    if (typeof GM !== 'undefined' && GM[id]) play(id);
+    if (typeof GM !== 'undefined' && GM[id]) {
+      play(id);
+      if (still) wake(GM[id].dur ? GM[id].dur * 1000 + 100 : SETTLE_MS);
+    }
   }
 
   function step() {
@@ -58,6 +86,12 @@
       if (!reduceMotion) startRound();
     } else if (data.type === 'clawdin:theme') {
       document.documentElement.setAttribute('data-theme', data.theme === 'light' ? 'light' : 'dark');
+      if (still) wake(SETTLE_MS);
+    } else if (data.type === 'clawdin:still') {
+      stopRound();
+      still = true;
+      if (typeof nb === 'number') nb = Infinity; // sin parpadeo: no se congela con los ojos cerrados
+      wake(SETTLE_MS);
     }
   });
 

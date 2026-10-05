@@ -43,16 +43,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     print(f"Clawdin Studio: página en {config.static_dir}" + ("" if static_ok else " (falta index.html)"), file=sys.stderr)
     if not config.allowed_origins:
         print("Clawdin Studio: CORS sólo para el mismo origen (STUDIO_ORIGIN vacío)", file=sys.stderr)
+    if config.voice_ws_url:
+        print(f"Clawdin Studio: Hablar entra al server de voz por {config.voice_ws_url}", file=sys.stderr)
+    else:
+        print("Clawdin Studio: Hablar está apagado (STUDIO_VOICE_WS_URL=none)", file=sys.stderr)
     if args.check:
         print("Clawdin Studio: configuración OK", file=sys.stderr)
         return 0
 
     from aiohttp import web
 
+    from .access_log import StudioAccessLogger
     from .app import create_app
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    web.run_app(create_app(config), host=host, port=port, print=None)
+    # Sin la query de las URLs en el log (el ticket de Hablar va ahí).
+    web.run_app(create_app(config), host=host, port=port, print=None, access_log_class=StudioAccessLogger)
     return 0
 
 

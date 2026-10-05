@@ -7,6 +7,7 @@ export const ROUTES = [
   { id: 'consola', path: '/consola', label: 'Consola', icon: 'terminal', group: 'v1' },
   { id: 'actualizaciones', path: '/actualizaciones', label: 'Actualizaciones', icon: 'download', group: 'v1' },
   { id: 'voz', path: '/voz', label: 'Voz', icon: 'speaker', group: 'v1' },
+  { id: 'hablar', path: '/hablar', label: 'Hablar', icon: 'mic', group: 'v1' },
   { id: 'personalidad', path: '/personalidad', label: 'Personalidad y horarios', icon: 'heart', group: 'v2' },
   { id: 'dispositivo', path: '/dispositivo', label: 'Dispositivo', icon: 'sliders', group: 'v2' },
   { id: 'wifi', path: '/wifi', label: 'Redes WiFi', icon: 'wifi', group: 'v2' },
