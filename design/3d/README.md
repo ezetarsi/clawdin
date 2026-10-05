@@ -23,7 +23,7 @@ Todo sale de código paramétrico en Python ([manifold3d](https://github.com/ela
 | Prueba: pinzas | `stl/prueba_pinzas.stl` | Parada, como el dock (es una rebanada horizontal del cuerpo) | No |
 | Prueba: placa | `stl/prueba_placa.stl` | Parada, como el dock (es un trozo del cuerpo) | No |
 
-¿Y los ojos? Están en la pantalla: el puck es la cara de Clawd (los dos ojos naranjas del firmware), así que el dock no lleva ojos impresos ni hace falta un STL en otro color. Todo se imprime en coral.
+¿Y los ojos? Están en la pantalla: el puck es la cara de Clawd (los dos ojos naranjas del firmware), así que el dock no lleva ojos impresos. Todo se imprime en coral, salvo la base de las variantes, que va en grafito (ver abajo).
 
 Hay dos 3MF, cada uno con sus piezas ya acomodadas en una cama de 220 x 220: `stl/clawdin_pruebas.3mf` (las cinco de prueba, que van primero) y `stl/clawdin_piezas.3mf` (domo, cuerpo y base).
 
@@ -44,43 +44,55 @@ La vista "como lo ves vos" de `png/conjunto.png` es la de quien está sentado fr
 
 El dock de hoy (`ESTILO = "actual"`) anda, pero de frente parece un bloque y no el cangrejo. Las variantes A, B y C se leen como Clawd, el sprite `CLAWD` de `studio/js/pixel.js`: un cuerpo ancho, las pinzas a los costados y cuatro patitas finas en dos pares, con un hueco al medio. Los ojos los sigue poniendo la pantalla.
 
-![Las tres variantes, de frente, en la misma escala](png/variantes.png)
+![Las tres variantes y el dock de hoy, de frente, en la misma escala](png/variantes.png)
 
-| | A: fiel al sprite | B: saluda | C: asomado | Hoy |
+[`png/variantes.png`](png/variantes.png) tiene las tres y el dock de hoy con el mismo encuadre, en tres filas: con la cara de siempre (fondo negro y ojos naranjas), con la cara naranja y con la cara naranja sin las líneas de las aristas. La última fila es la más parecida a una pieza impresa de un solo color: ahí las aristas casi no se ven, sólo los saltos de profundidad y la sombra.
+
+**La cara pesa más que la variante.** Con la cara de siempre, la pantalla es un disco negro grande en el medio del cuerpo coral, y cualquier variante se lee como "una caja con una pantalla redonda". El firmware ya tiene el estilo `OrangeBody` (`firmware/face`): la pantalla entera coral (#D97757, el mismo naranja del PLA) y los ojos oscuros, como el sprite. Con ella, la pantalla se funde con el cuerpo y se lee Clawd en las cuatro, también en el dock de hoy. Usarla en el dock es una decisión del firmware (gasta un poco más y gasta el OLED más parejo), no de estas piezas.
+
+| | A: fiel al sprite | B: saluda | C: pinzas de cangrejo | Hoy |
 |---|---|---|---|---|
-| Cómo es | El sprite tal cual, con píxeles de 7,3 mm. El cuerpo (12 x 8 píxeles) rodea la pantalla, los bracitos-pinza de 2 x 2 salen a media altura y abrazan el puck, y las cuatro patitas quedan adelante, con el sensor en el hueco del medio. | La pantalla es la cara y el cuerpo apenas la enmarca: tiene el ancho de hoy, con píxeles de 5,5 mm. Los brazos suben por los costados y las pinzas, abiertas, saludan por arriba de la cabeza. | Mi propuesta: el cuerpo ancho y las pinzas de A, en el mismo lugar del sprite, pero el cuerpo es más bajo y la cara redonda asoma por arriba, como una cabeza. Queda libre para tocarla y sacarla, y es 10 mm más bajo que A. | El bloque con las pinzas en V. |
-| Lámina (de frente, de 3/4 y de costado) | [`png/variante_A.png`](png/variante_A.png) | [`png/variante_B.png`](png/variante_B.png) | [`png/variante_C.png`](png/variante_C.png) | [`png/conjunto.png`](png/conjunto.png) |
-| Cuerpo del dock (ancho x fondo x alto) | 117 x 70 x 68 mm | 110 x 70 x 79 mm | 117 x 70 x 58 mm | 88 x 70 x 54 mm |
-| PLA del cuerpo | ~109 g | ~74 g | ~92 g | ~64 g |
-| Conjunto armado, con lastre | ~297 g | ~262 g | ~281 g | ~252 g |
-| Empujón en el borde de arriba de la pantalla: vuelca / patina | 1,86 / 3,09 N | 1,62 / 2,73 N | 1,81 / 2,92 N | 1,56 / 2,63 N |
+| Cómo es | El sprite tal cual, con píxeles de 7,3 mm. El cuerpo (12 x 8 píxeles) rodea la pantalla, los bracitos-pinza de 2 x 2 salen a media altura y abrazan el puck, y las cuatro patitas quedan sueltas adelante, con el hueco del medio. | La pantalla es la cara y el cuerpo apenas la enmarca: tiene el ancho de hoy, con píxeles de 5,5 mm. Los brazos suben por los costados, separados del cuerpo, y las pinzas, abiertas, saludan a la altura de la cabeza. | Mi propuesta: un cuerpo más angosto que el de A (10 píxeles de 7,3) y, a los costados de la cara, dos pinzas grandes y abiertas, sostenidas por la muñeca. Es el más cangrejo de los tres. | El bloque con las pinzas en V. |
+| Lámina (de frente, con la cara naranja, de 3/4 y de costado) | [`png/variante_A.png`](png/variante_A.png) | [`png/variante_B.png`](png/variante_B.png) | [`png/variante_C.png`](png/variante_C.png) | [`png/conjunto.png`](png/conjunto.png) |
+| Cuerpo del dock (ancho x fondo x alto) | 117 x 70 x 68 mm | 110 x 70 x 70 mm | 117 x 70 x 68 mm | 88 x 70 x 54 mm |
+| PLA del cuerpo | ~104 g | ~70 g | ~82 g | ~64 g |
+| Conjunto armado, con lastre | ~293 g | ~259 g | ~270 g | ~252 g |
+| Empujón en el borde de arriba de la pantalla: vuelca / patina | 1,83 / 3,04 N | 1,59 / 2,69 N | 1,67 / 2,81 N | 1,56 / 2,63 N |
+| Empujón en lo más alto del cuerpo: vuelca de frente / de costado | 1,72 / 1,54 N | 1,43 / 1,33 N | 1,57 / 1,42 N | 2,27 / 1,64 N |
+| Sacar el puck y apretar PWR | Se llega con el dedo (alivio alrededor del puck) | Igual | Igual | Libre arriba de las pinzas |
 
-Lo mecánico es lo mismo en las cuatro: la cuna, la parte de las pinzas que abraza el puck, la placa con imanes y pogos, el sensor, el USB-C, el lastre, la base y las patitas de goma. Cambia el volumen de afuera. Las variantes pesan más, y como casi todo ese peso va adelante del borde de atrás del apoyo, las tres aguantan un empujón algo más fuerte que el dock de hoy.
+Lo mecánico es lo mismo en las cuatro: la cuna, la parte de las pinzas que abraza el puck, la placa con imanes y pogos, el USB-C, el lastre, la base y las patitas de goma. Cambia el volumen de afuera y, en las variantes, el VL53L0X va un píxel más atrás (abajo, "el hueco del medio").
+
+**Estabilidad.** Donde más se toca, el borde de arriba de la pantalla, las tres aguantan un empujón algo más fuerte que el dock de hoy: pesan más y casi todo ese peso va adelante del borde de atrás del apoyo. Pero son más altas (el cuerpo rodea la cara) y B y C, más livianas que A: empujadas en lo más alto del cuerpo (la punta de una pinza, el borde de arriba), vuelcan antes que el dock de hoy, y B, la más alta y liviana, a partir de ~1,3 N de costado. Es un roce firme arriba de todo, no un toque en la pantalla; los tests piden 1,4 N de frente y 1,3 N de costado ahí, y 1,5 N en la pantalla.
+
+**El puck no pivota sobre la placa.** En las variantes la placa sigue detrás de todo el puck: los resortes de los pogos (abajo) no lo pueden hacer pivotar sobre el borde de arriba de la placa y un toque arriba de la pantalla lo aprieta contra ella. En el dock de hoy la placa termina en b = 19 mm, 6,5 mm debajo del borde del puck: con imanes N35 y sin contar los imanes propios de los pogos, los imanes le ganan a los resortes por poco (52,8 contra 50,1 N·mm) y un toque de ~0,4 N en el borde de arriba alcanzaría para despegar los pogos de abajo. Con los imanes de los pogos (`POGO_IMAN_N`, a medir) sobra; está en "Probar con la placa".
 
 **Por qué se lee como Clawd.** Mirando "como lo ves vos" se mira perpendicular a la pantalla, así que lo que se ve es el plano de la pantalla (las coordenadas a y b del puck). Cada variante es un dibujo de píxeles en ese plano, en `CLAWD_ESTILOS` de [`parametros.py`](parametros.py), y de frente se ve tal cual. Un test lo verifica tirando un rayo por cada píxel. Con estas letras:
 
 - `#`: el cuerpo, que baja hasta la base y llega hasta el fondo;
-- `P`: una pinza o un brazo. Si no tiene nada abajo, lo sostiene un chaflán a 45° hacia su vecino (de frente se ve como su sombra);
+- `P`: una pinza o un brazo. Si no tiene nada abajo, lo sostiene un chaflán a 45° hacia su vecino, 3 mm más atrás que la pinza (`CHAFLAN_RETIRO`) y unido a ella con un bisel: de frente, una línea de sombra separa la pinza de lo que la sostiene;
 - `l`: una pata, que llega hasta el borde de adelante de la base;
-- `h`: un hueco. Abajo del cuerpo, la pared retrocede un píxel con un chaflán: se ve una franja oscura y las patitas quedan sueltas. Frente al sensor y a los insertos de adelante no se puede (el código avisa), así que el hueco del medio es la pared del VL53L0X con su ventana.
+- `h`: un hueco. Abajo del cuerpo, la pared retrocede un píxel con un chaflán: se ve una franja oscura y las patitas quedan sueltas. Junto a los insertos de adelante el hueco se recorta y deja 1,6 mm alrededor (si casi no queda hueco, el código avisa). Frente al sensor sólo se puede si el estilo dice `"sensor_atras": True`: el VL53L0X va un píxel más atrás, con la misma pared adelante, y mira por el hueco del medio. Las tres variantes lo usan, así que las cuatro patitas quedan sueltas, con el hueco ancho al medio, como el sprite. Un test mide que cada hueco quede por lo menos 3 mm más atrás que las patas.
 
-Como en el dock de hoy, todo el frente queda 1 mm detrás de la pantalla (`FRENTE_LIBRE`): nada se pone delante de la cara.
+Como en el dock de hoy, todo el frente queda 1 mm detrás de la pantalla (`FRENTE_LIBRE`): nada se pone delante de la cara. Arriba de las pinzas, alrededor del puck, las variantes dejan 15 mm de luz hasta 8 mm detrás de la pantalla (`ALIVIO_DEDOS`): entra la yema de un dedo para volcar o deslizar el puck (hasta ±45° de las 12) y se llega al botón PWR. De frente se ve como un nicho alrededor de la cara. La base de las variantes va en PLA grafito (`BASE_GRAFITO`): con la base coral, entre las patas y a los costados del cuerpo se ve una tarima clara; oscura, se lee como el piso. Si la preferís coral, poné `BASE_GRAFITO = False`.
 
 **Cómo elegir una:**
 
-1. Mirá [`png/variantes.png`](png/variantes.png) (las tres de frente, en la misma escala) y la lámina de cada una. Para verla en 3D, abrí `stl/variantes/dock_cuerpo_A.stl` (o `_B`, `_C`) en el slicer.
+1. Mirá [`png/variantes.png`](png/variantes.png) (las tres y el dock de hoy, de frente, en la misma escala) y la lámina de cada una. Para verla en 3D, abrí `stl/variantes/dock_cuerpo_A.stl` (o `_B`, `_C`) en el slicer.
 2. En [`parametros.py`](parametros.py), cambiá `ESTILO = "actual"` por `"A"`, `"B"` o `"C"`.
-3. Corré `generar.py` y los tests. `stl/dock_cuerpo.stl`, `prueba_pinzas.stl`, `prueba_placa.stl`, el 3MF y los PNG salen con esa variante. El domo, la base y las otras piezas de prueba no cambian.
+3. Corré `generar.py` y los tests. `stl/dock_cuerpo.stl`, `prueba_pinzas.stl`, `prueba_placa.stl`, los 3MF (con la base en grafito) y los PNG salen con esa variante. El domo, la base y las otras piezas de prueba no cambian.
 
 Para retocar una, cambiá su dibujo o el tamaño del píxel en `CLAWD_ESTILOS`, regenerá y corré los tests: te avisan si algo dejó de entrar, de sostenerse o de imprimirse sin soportes.
 
-**Al imprimir:** A y C miden 117 mm de ancho (las pinzas asoman 13 mm de cada lado de la base) y B, 79 mm de alto. Las tres entran en la cama de 220 x 220 y no agregan voladizos: las pinzas se sostienen con chaflanes a 45°, y las de B, además, en el brazo. Con 15 % de relleno, A lleva ~45 g más de PLA que el dock de hoy, C ~28 g y B ~10 g.
+**Al imprimir:** A y C miden 117 mm de ancho (las pinzas asoman 13 mm de cada lado de la base) y B, 110 mm. Las tres entran en la cama de 220 x 220 y no agregan voladizos: las pinzas se sostienen con chaflanes a 45°, y las de B, además, en el brazo. Con el sensor un píxel más atrás se corren el techo de su bolsillo, la ventana y el techo del canal; la ventana queda un poco más grande (un voladizo de 60 mm² contra 42) y la punta del techo del sensor entra en `prueba_placa`. Con 15 % de relleno, A lleva ~40 g más de PLA que el dock de hoy, C ~18 g y B ~6 g, más ~21 g de PLA grafito para la base.
+
+**Preguntas abiertas para el firmware** (no se tocan acá): con la cara naranja se lee mejor (ver arriba). Además, los ojos del dock quedan juntos y chicos para el cuerpo que los rodea: sus centros están a 14,6 mm, el 17 % del cuerpo de A, cuando en el sprite son el 58 %. Se podría probar en el mockup un modo dock con los ojos más separados (unos 25 mm entre centros).
 
 ## Impresión
 
 | | |
 |---|---|
-| Material | PLA coral (~#D97757, el naranja de Clawd), unos 125 g en total (cuerpo 64, base 21, domo 11 y ~27 de las pruebas). La -B queda negra: el puck es negro con la espalda coral. |
+| Material | PLA coral (~#D97757, el naranja de Clawd), unos 125 g en total (cuerpo 64, base 21, domo 11 y ~27 de las pruebas). La -B queda negra: el puck es negro con la espalda coral. Si elegís una variante, la base va en PLA grafito (~21 g) y el cuerpo pesa más (ver la tabla de las variantes). |
 | Capa | 0,2 mm (primera capa 0,2). Boquilla 0,4. |
 | Paredes | 4 perímetros (1,6 mm). Arriba y abajo, 5 capas. |
 | Relleno | Domo y base: 20 % (con 4 perímetros quedan casi macizos). Cuerpo del dock: 15 % gyroid. |
@@ -231,13 +243,19 @@ Las medidas confirmadas salen de los dibujos acotados de Waveshare (placa sola y
 - [ ] Que el VL53L0X responda en IO17/IO18 con el puck en el dock (cuando exista el código), y que con el puck en el dock y **nadie adelante** mida lejos (más de 1 m), no la mesa ni el dock.
 - [ ] Que el parlante se escuche bien con el puck apoyado (sale por el rebaje y la canaleta de la placa) y que el micrófono escuche por los conductos.
 - [ ] Que el puck se saque como dice el armado (sosteniendo el dock) sin un tirón, y que apoyado quede firme con los pogos haciendo contacto.
-- [ ] Con la variante que elijas impresa, a la luz del escritorio: que de frente se lea Clawd (los renders no tienen sombras) y que el puck entre y salga igual que con el dock de hoy. Antes, imprimí su `prueba_pinzas` (cambia con la variante).
+- [ ] Con la variante que elijas impresa, a la luz del escritorio: que de frente se lea Clawd (los renders no tienen sombras) y que el puck entre y salga igual que con el dock de hoy, con el dedo en el nicho de arriba, y que se llegue a PWR. Antes, imprimí su `prueba_pinzas` (cambia con la variante).
+- [ ] Comparar el naranja del AMOLED con la cara `OrangeBody` contra el PLA coral, a la luz de la oficina: si se funden, la cara naranja hace que cualquier variante se lea Clawd.
+- [ ] En las variantes, que el VL53L0X (un píxel más atrás) siga viendo por el hueco del medio sin ver las patas ni la mesa.
+- [ ] En el dock de hoy, con el puck apoyado: un toque en el borde de arriba de la pantalla no tiene que despegar los pogos de abajo (la placa termina 6,5 mm debajo del borde y, sin los imanes de los pogos, los imanes le ganan a los resortes por poco). Medí `POGO_IMAN_N`: con ~1 N por par sobra.
+- [ ] Empujar de costado lo más alto de la variante elegida (B: ~1,3 N la vuelca) y decidir si alcanza o hace falta más lastre adelante.
+- [ ] En B, darle un golpe de costado a la punta de un brazo: son postes de 5,5 x 11 mm impresos parados, y un golpe tira entre capas. Si se rompe, `"pinza_hondo": 3` o brazos de dos píxeles.
+- [ ] En A y C, que las pinzas, que asoman 13 mm de cada lado de la base, no se enganchen ni hagan palanca, y que los chaflanes y biseles bajo las pinzas salgan bien sin soportes.
 
 ## Estabilidad
 
 Con 100 g de lastre y apoyado en las patitas, el centro de masa del conjunto queda 27 mm adentro del borde del apoyo, y recién vuelca inclinándolo 46°. Lo que importa de verdad es cómo aguanta los dedos. Un empujón perpendicular a la pantalla, en su borde de arriba, lo vuelca hacia atrás a partir de **1,56 N con lastre** (1,16 N sin él) y lo hace patinar sobre las patitas a partir de 2,6 N. Un toque firme o un deslizamiento anda por 1 a 1,5 N. Sin las patitas, el PLA sobre la mesa patinaría con alrededor de 1 N: por eso son obligatorias.
 
-Lo calcula `analisis.py`, que usa el lastre que entra o 100 g, lo que sea menos, y lo pone en el centro de las cavidades (más arriba que lo real: peor caso). Los tests piden al menos 10 mm de margen, 20° de vuelco y 1,5 N antes de volcar o de patinar. Si hace falta más margen, lo que más rinde es lastre más adelante. Bajo la cuna hay poco lugar libre (entre el VL53L0X, los insertos y el canal), así que quedaría para otra vuelta si el toque real resulta más fuerte.
+Lo calcula `analisis.py`, que usa el lastre que entra o 100 g, lo que sea menos, y lo pone en el centro de las cavidades (más arriba que lo real: peor caso). Los tests piden al menos 10 mm de margen, 20° de vuelco y 1,5 N antes de volcar o de patinar. Las variantes y el empujón en lo más alto del cuerpo están en [la tabla de las variantes](#cómo-se-ve-tres-variantes-para-elegir). Si hace falta más margen, lo que más rinde es lastre más adelante. Bajo la cuna hay poco lugar libre (entre el VL53L0X, los insertos y el canal), así que quedaría para otra vuelta si el toque real resulta más fuerte.
 
 ## Paredes más finas que 1,6 mm (a propósito)
 
@@ -280,6 +298,8 @@ Los tests corren con `tools/run_tests.py --only cad` (usa `design/3d/.venv` si e
 - que el cono del VL53L0X no toque nada ni vea la mesa, y que entre entero un enchufe USB-C con el sobremoldeado más grande de la norma;
 - voladizos agrupados y conocidos, el lastre, las patitas, el centro de masa, el vuelco, el empujón y el deslizamiento;
 - que nada del conjunto se pise ni tape la pantalla, y que los STL y los 3MF del repo sean los que salen del código y estén acomodados en la cama;
-- en las variantes: que A sea el sprite `CLAWD` tal cual, que los dibujos sean simétricos y tengan cuatro patitas en dos pares y pinzas a los costados, que de frente se vea el dibujo, que el lastre siga encerrado con 1,6 mm de pared, que ningún hueco toque el sensor ni una pinza quede en el aire, y que los STL de `stl/variantes` estén al día.
+- que las piezas del dock, leídas como un slicer (float32, vértices soldados), no tengan triángulos degenerados ni láminas de espesor cero, y que el cuerpo no quede volando sobre las esquinas pixeladas de la base;
+- que el puck no pivote sobre el borde de arriba de la placa (momentos de imanes, peso y resortes de los pogos), que la yema de un dedo llegue al canto de la -B hasta ±45° de las 12 y un dedo al botón PWR, y el empujón en lo más alto del cuerpo, de frente y de costado;
+- en las variantes: que A sea el sprite `CLAWD` tal cual, que los dibujos sean simétricos y tengan cuatro patitas en dos pares y pinzas a los costados, que de frente se vea el dibujo y las patitas queden sueltas (cada hueco, 3 mm más atrás que las patas), que el lastre siga encerrado con 1,6 mm de pared, que ningún hueco toque el sensor (salvo con el sensor atrás) ni caiga sobre un inserto, que ninguna pinza quede en el aire, y que los STL de `stl/variantes` estén al día.
 
 Lo que no verifican: que una impresora de verdad respete las holguras, la resistencia de las piezas, el sonido y el micrófono a través del domo, ni nada eléctrico.

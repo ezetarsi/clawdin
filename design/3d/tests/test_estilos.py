@@ -35,28 +35,47 @@ def test_las_variantes_son_a_b_y_c():
 
 def test_con_estilo_cambia_y_vuelve():
     antes = P.ESTILO
-    with piezas.con_estilo("B"):
-        assert P.ESTILO == "B"
-        b = piezas.dock_cuerpo()
+    otro = next(e for e in P.ESTILOS if e != antes)      # anda con cualquier ESTILO elegido
+    with piezas.con_estilo(otro):
+        assert P.ESTILO == otro
+        dock = piezas.dock_cuerpo()
     assert P.ESTILO == antes
-    assert piezas.dock_cuerpo().volume() != pytest.approx(b.volume())
+    assert piezas.dock_cuerpo().volume() != pytest.approx(dock.volume())
     with pytest.raises(ValueError):
         with piezas.con_estilo("Z"):
             pass
 
 
-def _dibujo_de_prueba(monkeypatch, nombre, cambios):
-    """Un estilo nuevo, copia de A con algunas filas cambiadas."""
+def _dibujo_de_prueba(monkeypatch, nombre, cambios, **datos):
+    """Un estilo nuevo, copia de A con algunas filas (o datos) cambiadas."""
     dibujo = list(P.CLAWD_ESTILOS["A"]["dibujo"])
     for fila, texto in cambios.items():
         dibujo[fila] = texto
-    monkeypatch.setitem(P.CLAWD_ESTILOS, nombre, {**P.CLAWD_ESTILOS["A"], "dibujo": tuple(dibujo)})
+    monkeypatch.setitem(P.CLAWD_ESTILOS, nombre, {**P.CLAWD_ESTILOS["A"], "dibujo": tuple(dibujo), **datos})
 
 
-def test_un_hueco_no_puede_tocar_el_sensor(monkeypatch):
-    _dibujo_de_prueba(monkeypatch, "Z1", {9: "..hlhl.hh.lhlh.."})     # huecos frente al VL53L0X
+def test_un_hueco_no_puede_tocar_el_sensor_si_no_va_atras(monkeypatch):
+    _dibujo_de_prueba(monkeypatch, "Z1", {}, sensor_atras=False)    # el medio de A, con el sensor adelante
     with pytest.raises(ValueError, match="sensor"):
         piezas.huecos("Z1")
+
+
+def test_un_hueco_no_puede_caer_sobre_un_inserto(monkeypatch):
+    _dibujo_de_prueba(monkeypatch, "Z3", {8: "..hl.h....h.lh..", 9: "..hl.h....h.lh.."})
+    with pytest.raises(ValueError, match="inserto"):
+        piezas.huecos("Z3")
+
+
+def test_con_el_sensor_atras_la_pared_sigue_y_el_cono_sale(monkeypatch):
+    """Corrido un píxel, el VL53L0X conserva su pared de adelante (PARED_FRENTE,
+    test_paredes_del_dock) y su cono sale por el hueco del medio
+    (test_el_vl53l0x_ve_por_arriba_de_la_mesa); acá, que se corre lo que dice."""
+    for estilo in VARIANTES:
+        with piezas.con_estilo(estilo):
+            y = piezas.vl53_marco()[1, 3]
+        assert y == pytest.approx(P.PATA[1] + P.PARED_FRENTE + P.CLAWD_ESTILOS[estilo]["pixel"])
+    with piezas.con_estilo("actual"):
+        assert piezas.vl53_marco()[1, 3] == pytest.approx(P.PATA[1] + P.PARED_FRENTE)
 
 
 def test_una_pinza_en_el_aire_es_un_error(monkeypatch):
@@ -81,7 +100,8 @@ def test_de_frente_se_ve_el_dibujo(variante):
 
     No se miran los vacíos que tapa la pantalla (la cara), los que caen sobre la
     base (que se ve abajo, como el piso) ni los dos de abajo de una pinza (ahí se
-    ve, en sombra, el chaflán que la sostiene)."""
+    ve, en sombra, el chaflán que la sostiene). Los huecos 'h' de entre las patas
+    los mira test_las_patitas_quedan_sueltas."""
     m = piezas.marco()
     with piezas.con_estilo(variante):
         _, filas, _ = piezas.grilla(variante)
@@ -114,19 +134,45 @@ def test_la_variante_a_es_tan_ancha_como_el_sprite():
     assert arriba >= piezas.R + 2.0            # la pantalla entra entera en el cuerpo
 
 
-def test_c_asoma_y_b_saluda():
-    """C: la cara asoma por arriba del cuerpo. B: las pinzas quedan más arriba que
-    la pantalla y que el cuerpo."""
+def _profundidad(todo, m, a, b):
+    """Cuánto detrás del frente (C_FRENTE) pega el rayo de la vista "como lo ves vos"."""
+    pega = todo ^ m.llevar(cilindro(0.3, -150.0, 150.0, a, b))
+    if pega.is_empty():
+        return math.inf
+    return piezas.C_FRENTE - float(m.a_puck(pega.to_mesh().vert_properties[:, :3])[:, 2].max())
+
+
+@pytest.mark.parametrize("variante", VARIANTES)
+def test_las_patitas_quedan_sueltas(variante):
+    """En las filas de las patas, cada hueco 'h' (al costado, entre las de un par y
+    el del medio, frente al sensor) se ve por lo menos 3 mm más atrás que las
+    patas: de frente son cuatro patitas finas, no un zócalo con ranuras."""
     m = piezas.marco()
-    with piezas.con_estilo("C"):
-        _, _, arriba = piezas.grilla("C")
-        assert arriba < piezas.R - 5.0
-        tope = m.a_puck(piezas.dock_cuerpo().to_mesh().vert_properties[:, :3])[:, 1].max()
-        assert tope < piezas.R - 5.0, tope
-    with piezas.con_estilo("B"):
-        lado, filas, arriba = piezas.grilla("B")
-        cuerpo = min(i for i, f in enumerate(filas) if "#" in f)
-        assert arriba - cuerpo * lado > piezas.R and filas[0].count("P") == 4
+    with piezas.con_estilo(variante):
+        todo = union([s for s, _, _ in piezas.conjunto().values()])
+        filas = {}
+        for a, b, letra, i, _ in _en_la_vista(variante):
+            if letra in "lh" and "l" in P.CLAWD_ESTILOS[variante]["dibujo"][i]:
+                filas.setdefault(i, []).append((letra, _profundidad(todo, m, a, b)))
+    for i, medidas in filas.items():
+        patas = max(p for letra, p in medidas if letra == "l")
+        huecos = min(p for letra, p in medidas if letra == "h")
+        assert huecos >= patas + 3.0, (i, medidas)
+
+
+def test_b_saluda_y_c_tiene_pinzas_de_cangrejo():
+    """B: los brazos suben separados del cuerpo y las pinzas, abiertas, llegan a la
+    altura de la cabeza (más arriba que la pantalla). C: las pinzas abiertas
+    ('P.P' sobre 'PPP') quedan a los costados de la cara, en su mitad de arriba."""
+    lado, filas, arriba = piezas.grilla("B")
+    assert filas[0].count("P") == 4 and arriba > piezas.R
+    junto_al_cuerpo = [i for i, f in enumerate(filas) if "#" in f and f[f.index("#") - 1] == "P"]
+    assert len(junto_al_cuerpo) == 1          # el brazo y la pinza, sueltos; sólo el codo toca el cuerpo
+    lado, filas, arriba = piezas.grilla("C")
+    abiertas = [i for i, f in enumerate(filas) if f.startswith("P.P")]
+    assert abiertas and filas[abiertas[0] + 1].startswith("PPP")
+    b_dedos = arriba - (abiertas[0] + 0.5) * lado
+    assert 0.0 < b_dedos < piezas.R
 
 
 @pytest.mark.parametrize("hacia", ["costado", "atrás", "arriba", "techo", "placa", "adelante"])

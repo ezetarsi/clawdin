@@ -40,11 +40,14 @@ def limites(objetos, azimut: float, elevacion: float) -> tuple[np.ndarray, np.nd
 
 def render(objetos, azimut: float, elevacion: float, ancho: int = 900, alto: int = 700,
            ss: int = 2, margen: float = 0.08, titulo: str | None = None,
-           luz=(-0.45, 0.55, 0.70), rotulos=(), encuadre=None) -> Image.Image:
+           luz=(-0.45, 0.55, 0.70), rotulos=(), encuadre=None, quiebres: bool = True) -> Image.Image:
     """``objetos``: lista de (vértices Nx3, caras Mx3, color RGB). ``rotulos``:
     (punto xyz, texto) que se escriben sobre la imagen, centrados en el punto.
     ``encuadre``: (mínimo, máximo) de ``limites()`` para que varias imágenes
-    salgan con la misma escala y el mismo centro; si no, se ajusta a los objetos."""
+    salgan con la misma escala y el mismo centro; si no, se ajusta a los objetos.
+    ``quiebres``: también una línea en cada quiebre de normal (las aristas). Sin
+    ellas quedan la silueta, los saltos de profundidad y los cambios de pieza:
+    más parecido a una pieza de un solo color de verdad."""
     rot = camara(azimut, elevacion)
     W, H = ancho * ss, alto * ss
     lo, hi = encuadre if encuadre is not None else limites(objetos, azimut, elevacion)
@@ -119,8 +122,9 @@ def render(objetos, azimut: float, elevacion: float, ancho: int = 900, alto: int
         p2 = np.roll(pieza, (-dy, -dx), axis=(0, 1))
         z2 = np.roll(zfin, (-dy, -dx), axis=(0, 1))
         n2 = np.roll(normal, (-dy, -dx), axis=(0, 1))
-        cambio = (pieza != p2) | (np.abs(zfin - z2) > salto) | \
-            ((np.sum(normal * n2, axis=2) < 0.82) & lleno)
+        cambio = (pieza != p2) | (np.abs(zfin - z2) > salto)
+        if quiebres:
+            cambio |= (np.sum(normal * n2, axis=2) < 0.82) & lleno
         borde |= cambio
     borde[:, -1] = borde[-1, :] = False
     grueso = max(1, ss)

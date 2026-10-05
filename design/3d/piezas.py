@@ -274,12 +274,22 @@ def _recorte_usb(lado: int) -> Manifold:
 def _base() -> Manifold:
     ancho, fondo, alto = P.BASE
     base = caja(-ancho / 2, ancho / 2, 0, fondo, 0, alto)
-    px = P.PIXEL
-    for sx in (-1, 1):            # esquinas "pixeladas"
-        for y0 in (-1, fondo - px):
-            x0 = sx * ancho / 2
-            base -= caja(x0 - sx * px, x0 + sx, y0, y0 + px + 1, -1, alto + 1)
+    for esquina in _esquinas_base(-1, alto + 1):      # esquinas "pixeladas"
+        base -= esquina
     return base
+
+
+def _esquinas_base(z0: float, z1: float) -> list[Manifold]:
+    ancho, fondo, _ = P.BASE
+    px = P.PIXEL
+    return [caja(sx * ancho / 2 - sx * px, sx * ancho / 2 + sx, y0, y0 + px + 1, z0, z1)
+            for sx in (-1, 1) for y0 in (-1, fondo - px)]
+
+
+def _esquinas_de_atras() -> Manifold:
+    """Las esquinas de atrás que le faltan a la base, de abajo hasta arriba: el
+    cuerpo de una variante ancha no queda volando sobre ellas."""
+    return union([e for e in _esquinas_base(-GRANDE, GRANDE) if e.bounding_box()[1] > 0])
 
 
 def _patas() -> list[Manifold]:
@@ -369,15 +379,23 @@ def _vl53_fondo() -> float:
     return P.VL53_COMPONENTES + P.VL53_PLACA[2] + 3.0
 
 
+def sensor_atras(estilo: str | None = None) -> float:
+    """Cuánto más atrás que en el dock de hoy va el VL53L0X (mm): un píxel en los
+    estilos con "sensor_atras", así el medio entre las patas puede ser hueco."""
+    estilo = P.ESTILO if estilo is None else estilo
+    datos = P.CLAWD_ESTILOS.get(estilo, {})
+    return float(datos["pixel"]) if datos.get("sensor_atras") else 0.0
+
+
 def vl53_marco() -> np.ndarray:
     """Matriz 3x4 del módulo VL53L0X en el dock. Ejes del módulo: x a lo ancho, s
     hacia arriba sobre el PCB, q hacia atrás desde el frente de los componentes.
     Su esquina de abajo y adelante está contra la pared del frente; la de abajo y
-    atrás, 0,2 arriba de la base."""
+    atrás, 0,2 arriba de la base. Depende del estilo (``sensor_atras``)."""
     th = math.radians(P.VL53_INCLINACION)
     arriba = np.array([0.0, math.sin(th), math.cos(th)])
     atras = np.array([0.0, math.cos(th), -math.sin(th)])
-    frente = P.PATA[1] + P.PARED_FRENTE
+    frente = P.PATA[1] + P.PARED_FRENTE + sensor_atras()
     origen = np.array([0.0, frente, P.BASE[2] + 0.2 + _vl53_fondo() * math.sin(th)])
     return np.column_stack([[1.0, 0.0, 0.0], arriba, atras, origen])
 
@@ -395,7 +413,9 @@ def ventana_vl53() -> Manifold:
     pos, d = vl53_sensor()
     m = vl53_marco()
     ex, es = m[:, 0], m[:, 1]
-    largo = 20.0
+    # Con el sensor un píxel atrás, adelante está el hueco del medio: 10 mm le
+    # alcanzan al cono y no muerde tanto el techo del hueco (sería un voladizo).
+    largo = 10.0 if sensor_atras() else 20.0
     abre = math.tan(math.radians(P.VL53_CONO / 2 + 1.5))
     pts = []
     for dist, lado in ((0.0, P.VENTANA_VL53), (largo, P.VENTANA_VL53 + 2 * largo * abre)):
@@ -465,7 +485,7 @@ def dock_cuerpo() -> Manifold:
         tope = P.CLAWD_ESTILOS[P.ESTILO].get("espalda_b")
         if tope is not None:
             cuerpo = cuerpo ^ m.caja(-GRANDE, GRANDE, -GRANDE, tope, -GRANDE, GRANDE)
-        positivo = union([cuerpo, cuna, _pilar(1), _pilar(-1), clawd(P.ESTILO)])
+        positivo = union([cuerpo, cuna, _pilar(1), _pilar(-1), clawd(P.ESTILO)]) - _esquinas_de_atras()
         patas = []
 
     alivio = envolvente_puck(P.HOLGURA_ENCASTRE + P.ALIVIO, abierta=False) ^ union(
@@ -474,6 +494,8 @@ def dock_cuerpo() -> Manifold:
     delante = m.caja(-GRANDE, GRANDE, -GRANDE, GRANDE, C_FRENTE, GRANDE)
     debajo = caja(-GRANDE, GRANDE, -GRANDE, GRANDE, -GRANDE, t)
     cortes = [envolvente_puck(), alivio, delante, debajo, _recorte_usb(1), _recorte_usb(-1)] + _placa_de_apoyo()
+    if P.ESTILO != "actual":
+        cortes.append(alivio_dedos(P.ESTILO))
     dock = positivo - union(cortes + list(huecos(P.ESTILO)))
 
     dock = union([dock] + patas)
@@ -537,17 +559,26 @@ def _brazo(a0: float, a1: float, b0: float, b1: float, hondo: float, abajo: int)
     """Un tramo de pinza o brazo, de ``hondo`` mm detrás del frente. ``abajo``: 0 si
     apoya en otro píxel; si no, el lado donde está lo que lo sostiene (+1 hacia +a,
     -1 hacia -a): ahí lleva un chaflán a 45° que baja desde el borde de afuera
-    hasta ese lado (sin voladizos)."""
+    hasta ese lado (sin voladizos). El chaflán va CHAFLAN_RETIRO detrás del frente
+    de la pinza y un bisel a 45° (en b y c) lo une con el borde de abajo: de
+    frente, una línea de sombra separa la pinza de lo que la sostiene."""
     m = marco()
     c0, c1 = C_FRENTE - hondo, C_FRENTE + 1.0
-    pts = m.a_dock(esquinas(a0, a1, b0, b1, c0, c1))
-    if abajo:
-        # esquinas() recorre a, después b, después c: las de b mínimo son 0, 1, 4 y 5.
-        chaflan = pts[[0, 1, 4, 5]].copy()
-        chaflan[:, 0] = a1 if abajo > 0 else a0
-        chaflan[:, 2] -= a1 - a0
-        pts = np.vstack([pts, chaflan])
-    return casco(pts)
+    pinza = casco(m.a_dock(esquinas(a0, a1, b0, b1, c0, c1)))
+    if not abajo:
+        return pinza
+    r = P.CHAFLAN_RETIRO
+    cr = C_FRENTE - r
+    # esquinas() recorre a, después b, después c: las de b mínimo son 0, 1, 4 y 5.
+    pts = m.a_dock(esquinas(a0, a1, b0, b0 + SOLAPE, c0, cr))
+    chaflan = pts[[0, 1, 4, 5]].copy()
+    chaflan[:, 0] = a1 if abajo > 0 else a0
+    chaflan[:, 2] -= a1 - a0
+    # El bisel: de la arista de abajo y adelante de la pinza hasta el frente del
+    # chaflán, CHAFLAN_RETIRO más abajo (en b) y más atrás (en c).
+    bisel = [(a, b, c) for a in (a0, a1)
+             for b, c in ((b0 + SOLAPE, C_FRENTE), (b0 + SOLAPE, cr - SOLAPE), (b0 - r, cr - SOLAPE))]
+    return union([pinza, casco(np.vstack([pts, chaflan])), casco(m.a_dock(bisel))])
 
 
 @functools.cache
@@ -608,26 +639,92 @@ def _zonas_sin_hueco() -> list[tuple[float, float]]:
     return zonas
 
 
+def _tramos(cols: list[int]) -> list[tuple[int, int]]:
+    """Columnas seguidas, juntas: [(primera, última), ...]."""
+    out: list[list[int]] = []
+    for c in sorted(cols):
+        if out and c == out[-1][1] + 1:
+            out[-1][1] = c
+        else:
+            out.append([c, c])
+    return [(a, b) for a, b in out]
+
+
+def _sin_insertos(x0: float, x1: float) -> list[tuple[float, float]]:
+    """Lo que queda del intervalo [x0, x1] fuera de las zonas de los insertos de
+    adelante (de los dos lados)."""
+    intervalos = [(x0, x1)]
+    for d0, d1 in _zonas_sin_hueco()[1:]:
+        for z0, z1 in ((-d1, -d0), (d0, d1)):
+            nuevos = []
+            for i0, i1 in intervalos:
+                if i0 < z1 and i1 > z0:
+                    nuevos += [(p0, p1) for p0, p1 in ((i0, z0), (z1, i1)) if p1 - p0 > 1e-6]
+                else:
+                    nuevos.append((i0, i1))
+            intervalos = nuevos
+    return intervalos
+
+
 @functools.cache
 def huecos(estilo: str) -> tuple[Manifold, ...]:
     """Los huecos 'h' del dibujo: debajo del cuerpo, entre o al lado de las patas, la
     pared retrocede un píxel con un chaflán a 45° arriba (se lee como la sombra del
-    cuerpo, y las patas quedan sueltas). Se cavan con lo mecánico."""
+    cuerpo, y las patas quedan sueltas). Se cavan con lo mecánico.
+
+    Frente al VL53L0X sólo si el estilo lo corre un píxel para atrás
+    (``sensor_atras``): ahí la pared del sensor sigue teniendo PARED_FRENTE. Junto
+    a un inserto de adelante el hueco se recorta y deja PARED_MIN alrededor; si
+    no queda ni medio píxel, es un error del dibujo. Donde el hueco da al costado
+    de afuera (al lado no hay cuerpo ni pata), se pasa SOLAPE: si su cara
+    coincidiera con la del cuerpo, quedaría una lámina de espesor cero."""
     if estilo == "actual":
         return ()
     lado, filas, _ = grilla(estilo)
     columnas = len(filas[0])
     y0 = P.PATA[1]
     z0 = float(marco().a_dock([0.0, b_pie(), C_FRENTE])[0][2])     # borde de abajo del frente
+    # El chaflán pasa SOLAPE más arriba del borde de abajo del frente: si pasara
+    # justo por esa arista, quedarían triángulos degenerados.
+    z0 += SOLAPE
     perfil = [(y0 - 1.0, -1.0), (y0 + lado, -1.0), (y0 + lado, z0 - lado), (y0, z0), (y0 - 1.0, z0 + 1.0)]
+    sensor = _zonas_sin_hueco()[0][1]
+    puede_sensor = sensor_atras(estilo) >= lado
+    filas_h = [f for f in filas if "h" in f]
     out = []
-    for col in sorted({c for f in filas for c, ch in enumerate(f) if ch == "h"}):
-        x0, x1 = _a_de(lado, columnas, col), _a_de(lado, columnas, col + 1)
-        cerca, lejos = sorted((abs(x0), abs(x1)))
-        if x0 * x1 < 0 or any(cerca < d1 and lejos > d0 for d0, d1 in _zonas_sin_hueco()):
-            raise ValueError(f"estilo {estilo}: el hueco de la columna {col} toca el sensor o un inserto")
-        out.append(prisma_yz(perfil, x0, x1))
+    for c0, c1 in _tramos([c for c in range(columnas) if any(f[c] == "h" for f in filas_h)]):
+        x0, x1 = _a_de(lado, columnas, c0), _a_de(lado, columnas, c1 + 1)
+        cerca = 0.0 if x0 < 0 < x1 else min(abs(x0), abs(x1))
+        if cerca < sensor and not puede_sensor:
+            raise ValueError(f"estilo {estilo}: el hueco de las columnas {c0}-{c1} toca el sensor")
+        intervalos = _sin_insertos(x0, x1)
+        if sum(p1 - p0 for p0, p1 in intervalos) < (x1 - x0) / 2:
+            raise ValueError(f"estilo {estilo}: el hueco de las columnas {c0}-{c1} cae sobre un inserto")
+        for p0, p1 in intervalos:
+            # Ninguna cara del hueco cae justo sobre otra: al costado de afuera se pasa
+            # SOLAPE y junto a una pata (o al cuerpo) se queda SOLAPE antes.
+            if p0 == x0:
+                p0 += SOLAPE if c0 > 0 and any(f[c0 - 1] in "#l" for f in filas_h) else -SOLAPE
+            if p1 == x1:
+                p1 -= SOLAPE if c1 < columnas - 1 and any(f[c1 + 1] in "#l" for f in filas_h) else -SOLAPE
+            out.append(prisma_yz(perfil, p0, p1))
     return tuple(out)
+
+
+@functools.cache
+def alivio_dedos(estilo: str) -> Manifold:
+    """Arriba de las pinzas, alrededor del puck: ALIVIO_DEDOS de luz sobre el borde
+    de la -B, desde ALIVIO_DEDOS[1] detrás de la pantalla hacia adelante. Entra la
+    yema para volcarlo o deslizarlo y se llega al botón PWR. No pasa del ancho del
+    cuerpo ('#') menos PARED_MIN: los costados y las pinzas quedan."""
+    lado, filas, _ = grilla(estilo)
+    columnas = len(filas[0])
+    cols = [c for f in filas for c, ch in enumerate(f) if ch == "#"]
+    ancho = min(-_a_de(lado, columnas, min(cols)), _a_de(lado, columnas, max(cols) + 1)) - P.PARED_MIN
+    luz, hondo = P.ALIVIO_DEDOS
+    c0 = P.PUCK_ESPESOR - hondo
+    disco = cilindro(R + luz, c0, GRANDE, segmentos=2 * SEGMENTOS)
+    return marco().llevar(disco ^ caja(-ancho, ancho, P.PINZA_ARRIBA, GRANDE, c0 - 1, GRANDE + 1))
 
 
 def dock_cuerpo_para_imprimir() -> Manifold:
@@ -776,6 +873,16 @@ def ojos_pantalla() -> Manifold:
     return union(ojos)
 
 
+@functools.cache
+def cara_naranja() -> tuple[Manifold, Manifold]:
+    """(fondo, ojos) del estilo de cara OrangeBody del firmware (sólo para los
+    renders): la pantalla entera coral (#D97757) y los ojos oscuros (#141413),
+    como el sprite (firmware/face/src/clawdin_face.cpp, kPalettes[1])."""
+    c = P.PUCK_ESPESOR
+    fondo = cilindro(P.AREA_ACTIVA_DIAMETRO / 2, c, c + 0.03, segmentos=2 * SEGMENTOS)
+    return fondo, ojos_pantalla().translate([0, 0, 0.03])
+
+
 def _c_parlante() -> tuple[float, float]:
     return P.DOMO_FONDO, P.DOMO_FONDO + P.PARLANTE[2]
 
@@ -861,6 +968,13 @@ def pogos_macho() -> Manifold:
 # ---------------------------------------------------------------------------
 
 CORAL = (0xD9, 0x77, 0x57)
+GRAFITO = (0x3A, 0x38, 0x36)
+OSCURO = (0x14, 0x14, 0x13)      # los rasgos de la cara naranja
+
+
+def color_base() -> tuple[int, int, int]:
+    """La base va coral en el dock de hoy y grafito en las variantes (BASE_GRAFITO)."""
+    return GRAFITO if P.BASE_GRAFITO and P.ESTILO != "actual" else CORAL
 
 IMPRIMIBLES = {
     # nombre: (función, cómo se imprime)
@@ -886,7 +1000,7 @@ def conjunto() -> dict[str, tuple[Manifold, tuple[int, int, int], str]]:
     m = marco()
     return {
         "dock_cuerpo": (dock_cuerpo(), CORAL, "pla"),
-        "dock_base": (dock_base(), CORAL, "pla"),
+        "dock_base": (dock_base(), color_base(), "pla"),
         "puck_domo": (m.llevar(domo()), (0xE8, 0x8F, 0x70), "pla"),
         "carcasa_b": (m.llevar(carcasa_b()), (0x22, 0x22, 0x24), "puck"),
         "bateria": (m.llevar(bateria()), (0x9A, 0xA6, 0xB2), "bateria"),
