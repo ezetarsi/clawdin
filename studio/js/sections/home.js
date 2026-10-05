@@ -1,7 +1,8 @@
-// Inicio: la carita animada, el estado del servidor y atajos.
+// Inicio: Clawdin para hacerle cosquillas, la carita animada, el estado del servidor y atajos.
 
 import { html, on, patch } from '../dom.js';
 import { compareVersions, formatDate } from '../format.js';
+import { mountMascot, renderMascot } from '../mascot.js';
 import { icon } from '../pixel.js';
 import { buildHash } from '../router.js';
 import { badge, connectFace, errorText, faceFrame, pageHeader } from '../ui.js';
@@ -52,7 +53,13 @@ const SHORTCUTS = [
 ];
 
 export function renderHome() {
-  return html`${pageHeader('Clawdin Studio', 'Desde acá instalás el firmware, mirás la consola, publicás actualizaciones y elegís la voz de Clawdin.')}
+  return html`<div class="home-hero">
+    ${pageHeader('Clawdin Studio', 'Desde acá instalás el firmware, mirás la consola, publicás actualizaciones y elegís la voz de Clawdin.')}
+    <div class="home-mascot">
+      ${renderMascot({ size: 88, className: 'mascot-hero' })}
+      <p class="mascot-hint" aria-hidden="true">Hacele cosquillas</p>
+    </div>
+  </div>
   <div class="home-grid">
     <section class="card face-card" aria-labelledby="cara-titulo">
       <h2 id="cara-titulo">Así se ve Clawdin</h2>
@@ -152,8 +159,11 @@ export function mount(root, ctx) {
     if (el.value) face.setGesture(el.value);
     else face.cycle();
   });
+  // Al final: si algo de arriba falla, no queda un Clawdin con timers sin nadie que lo desmonte.
+  const mascot = mountMascot(root.querySelector('.home-mascot [data-mascot]'), { win: root.ownerDocument?.defaultView ?? undefined });
   return () => {
     off();
     face.destroy();
+    mascot.destroy();
   };
 }

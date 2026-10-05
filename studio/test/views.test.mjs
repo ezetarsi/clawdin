@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { createApi } from '../js/api.js';
-import { renderLogin, renderNav, SECTIONS } from '../js/app.js';
+import { renderLogin, renderNav, renderShell, SECTIONS } from '../js/app.js';
 import { escapeHtml, html, raw, safeUrl } from '../js/dom.js';
 import { compareVersions, formatBytes, isValidVersion, renderChangelog, sortVersionsDesc } from '../js/format.js';
 import { clawdLogo, CLAWD, pixelRects } from '../js/pixel.js';
 import { buildHash, parseHash, ROUTES } from '../js/router.js';
-import { healthVersion, renderStatus, summarizeFirmware } from '../js/sections/home.js';
+import { healthVersion, renderHome, renderStatus, summarizeFirmware } from '../js/sections/home.js';
 import { renderFirmwarePage, renderProgress, renderVersionPicker, runFlash, session } from '../js/sections/firmware.js';
 import { renderSoon } from '../js/sections/soon.js';
 import { compareWithPublished, createUpdatesController, renderUploadActions, renderVersions } from '../js/sections/updates.js';
@@ -94,10 +94,33 @@ test('entrada: campo de token accesible; menú con la sección actual', () => {
   assert.match(login, /<label for="token">Token del Studio<\/label>/);
   assert.match(login, /id="token" name="token" type="password"/);
   assert.match(login, /Venció &lt;la sesión&gt;/);
+  // Clawdin vivo arriba del título, como botón para hacerle cosquillas.
+  assert.match(login, /<div class="login-logo"><button type="button" class="mascot" data-mascot[^>]*aria-label="Hacele cosquillas a Clawdin"><svg[^>]*width="89\.6" height="56"/);
+  assert.equal((login.match(/data-mascot/g) || []).length, 1);
   const nav = String(renderNav('voz'));
   assert.equal((nav.match(/aria-current="page"/g) || []).length, 1);
   assert.match(nav, /href="#\/voz" class="nav-link" aria-current="page"/);
   assert.match(nav, /Próximamente/);
+});
+
+test('barra: Clawdin vivo al lado del link al inicio, no adentro', () => {
+  const shell = String(renderShell('dark'));
+  assert.match(shell, /<div class="brand"><button type="button" class="mascot mascot-brand" data-mascot[^>]*aria-label="Hacele cosquillas a Clawdin">/);
+  assert.match(shell, /<\/button><a class="brand-link" href="#\/">Clawdin <strong>Studio<\/strong><\/a><\/div>/);
+  for (const link of shell.match(/<a\s[\s\S]*?<\/a>/g)) assert.ok(!/<button/.test(link), 'sin botones dentro de links');
+  assert.match(shell, /width="38\.4" height="24"/);
+  assert.match(String(renderShell('light')), /aria-label="Usar el tema oscuro"/);
+  // Un control para frenar a Clawdin (WCAG 2.2.2), apretado si ya está quieto.
+  assert.match(shell, /<button type="button" class="btn btn-ghost btn-icon" data-action="mascot-quiet" aria-pressed="false" aria-label="Dejar quieto a Clawdin"/);
+  assert.match(String(renderShell('dark', { quiet: true })), /data-action="mascot-quiet" aria-pressed="true"/);
+});
+
+test('inicio: un Clawdin grande para hacerle cosquillas, con su pista', () => {
+  const home = String(renderHome());
+  assert.match(home, /<div class="home-hero">\s*<header class="page-head">\s*<h1 tabindex="-1">Clawdin Studio<\/h1>/);
+  assert.match(home, /<div class="home-mascot">\s*<button type="button" class="mascot mascot-hero" data-mascot[^>]*><svg[^>]*width="140\.8" height="88"/);
+  assert.match(home, /<p class="mascot-hint" aria-hidden="true">Hacele cosquillas<\/p>/);
+  assert.equal((home.match(/data-mascot/g) || []).length, 1);
 });
 
 test('próximamente: personalidad, dispositivo y WiFi', () => {

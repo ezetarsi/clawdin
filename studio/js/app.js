@@ -2,7 +2,8 @@
 
 import { isPlausibleToken, normalizeToken } from './auth.js';
 import { html, on, patch } from './dom.js';
-import { clawdLogo, icon } from './pixel.js';
+import { loginMood, mascotsQuiet, mountMascot, renderMascot, setMascotsQuiet } from './mascot.js';
+import { icon } from './pixel.js';
 import { findRoute, parseHash, ROUTES } from './router.js';
 import * as consoleSection from './sections/console.js';
 import * as firmwareSection from './sections/firmware.js';
@@ -24,11 +25,12 @@ export const SECTIONS = {
 };
 
 const THEME_KEY = 'clawdin-studio-theme';
+const QUIET_KEY = 'clawdin-studio-clawdin-quieto';
 
 export function renderLogin({ message = '' } = {}) {
   return html`<main class="login" id="contenido" tabindex="-1">
     <div class="card login-card">
-      <div class="login-logo">${clawdLogo({ size: 56 })}</div>
+      <div class="login-logo">${renderMascot({ size: 56 })}</div>
       <h1>Clawdin Studio</h1>
       <p class="lead">Pegá el token del Studio para entrar. Es el que pusiste en el <code>.env</code> del servidor.</p>
       ${message ? html`<p class="notice notice-warn" role="alert">${message}</p>` : ''}
@@ -58,12 +60,13 @@ export function renderNav(activeId) {
     <ul class="nav-list" aria-labelledby="nav-v2">${ROUTES.filter((r) => r.group === 'v2').map(item)}</ul>`;
 }
 
-export function renderShell(theme) {
+export function renderShell(theme, { quiet = false } = {}) {
   const light = theme === 'light';
   return html`<header class="topbar">
-      <a class="brand" href="#/">${clawdLogo({ size: 24 })}<span>Clawdin <strong>Studio</strong></span></a>
+      <div class="brand">${renderMascot({ size: 24, className: 'mascot-brand' })}<a class="brand-link" href="#/">Clawdin <strong>Studio</strong></a></div>
       <div class="topbar-actions">
         <span class="server-pill" data-region="server-pill"></span>
+        <button type="button" class="btn btn-ghost btn-icon" data-action="mascot-quiet" aria-pressed="${String(quiet)}" aria-label="Dejar quieto a Clawdin" title="Clawdin quieto">${icon('pause')}</button>
         <button type="button" class="btn btn-ghost btn-icon" data-action="theme" aria-label="${light ? 'Usar el tema oscuro' : 'Usar el tema claro'}" title="${light ? 'Tema oscuro' : 'Tema claro'}">${icon(light ? 'moon' : 'sun')}</button>
         <button type="button" class="btn btn-ghost" data-action="logout">Salir</button>
       </div>
@@ -78,8 +81,15 @@ export function createApp({ root, api, tokenStore, hub, win = window, storage = 
   const doc = root.ownerDocument;
   const toastRegion = doc.querySelector('[data-region="toasts"]');
   const toaster = createToaster(toastRegion);
-  const toast = (message, options) => toaster.show(message, options);
   let current = null;
+  let brandMascot = null;
+  // El Clawdin de la barra acompaña los avisos: contento con los buenos, triste con los errores.
+  const toast = (message, options = {}) => {
+    const el = toaster.show(message, options);
+    if (options.kind === 'error') brandMascot?.setMood('sad');
+    else if (options.kind === 'ok') brandMascot?.setMood('happy');
+    return el;
+  };
   let cleanupShell = [];
   let healthTimer = null;
   let firstRoute = true;
@@ -89,6 +99,14 @@ export function createApp({ root, api, tokenStore, hub, win = window, storage = 
       return storage?.getItem(THEME_KEY) === 'light' ? 'light' : 'dark';
     } catch {
       return 'dark';
+    }
+  }
+
+  function readQuiet() {
+    try {
+      return storage?.getItem(QUIET_KEY) === '1';
+    } catch {
+      return false;
     }
   }
 
@@ -123,20 +141,46 @@ export function createApp({ root, api, tokenStore, hub, win = window, storage = 
     const input = root.querySelector('#token');
     const errorEl = root.querySelector('#login-error');
     const healthEl = root.querySelector('[data-region="health"]');
+    const fieldRow = root.querySelector('.input-row');
+    const mascot = mountMascot(root.querySelector('.login-logo [data-mascot]'), { win });
+    let offline = false;
+    // Clawdin se tapa los ojos mientras escribís el token, espía si lo mostrás
+    // y se duerme si el servidor no contesta. `focusTarget` es lo que tiene (o va a tener) el foco.
+    const syncMood = (focusTarget) => mascot.setMood(loginMood({
+      focused: Boolean(focusTarget && fieldRow.contains(focusTarget)),
+      empty: input.value === '',
+      visible: input.type === 'text',
+      offline,
+    }));
+    cleanupShell.push(() => mascot.destroy());
     input.focus();
+    syncMood(doc.activeElement);
 
     api.health().then(
-      () => patch(healthEl, html`${badge('En línea', 'ok')} El servidor responde.`),
-      (err) => patch(healthEl, html`${badge('Sin conexión', 'error')} ${errorText(err)}`),
+      () => {
+        offline = false;
+        syncMood(doc.activeElement);
+        patch(healthEl, html`${badge('En línea', 'ok')} El servidor responde.`);
+      },
+      (err) => {
+        offline = true;
+        syncMood(doc.activeElement);
+        patch(healthEl, html`${badge('Sin conexión', 'error')} ${errorText(err)}`);
+      },
     );
 
     let sending = false;
     cleanupShell.push(
+      on(root, 'focusin', '.input-row', (event) => syncMood(event.target)),
+      on(root, 'focusout', '.input-row', (event) => syncMood(event.relatedTarget)),
+      on(root, 'input', '#token', () => syncMood(doc.activeElement)),
       on(root, 'click', '[data-action="toggle-token"]', (event, el) => {
         const show = input.type === 'password';
         input.type = show ? 'text' : 'password';
         el.setAttribute('aria-pressed', String(show));
         el.textContent = show ? 'Ocultar' : 'Mostrar';
+        // Safari no le da el foco al botón con el clic: lo que vale es dónde quedó el foco de verdad.
+        syncMood(doc.activeElement);
       }),
       on(root, 'submit', 'form[data-action="login"]', async (event) => {
         event.preventDefault();
@@ -148,6 +192,7 @@ export function createApp({ root, api, tokenStore, hub, win = window, storage = 
           errorEl.textContent = token ? 'Ese token parece incompleto: copialo entero, sin espacios.' : 'Pegá el token para entrar.';
           input.setAttribute('aria-invalid', 'true');
           input.focus();
+          mascot.setMood('sad');
           return;
         }
         sending = true;
@@ -157,14 +202,17 @@ export function createApp({ root, api, tokenStore, hub, win = window, storage = 
         try {
           if (await api.verifyToken(token)) {
             tokenStore.set(token);
-            showShell();
+            // Sin esperar a ninguna animación: festeja el Clawdin de la barra.
+            showShell({ celebrate: true });
             return;
           }
           errorEl.textContent = 'Ese token no es válido.';
           input.setAttribute('aria-invalid', 'true');
           input.select();
+          mascot.setMood('sad');
         } catch (err) {
           errorEl.textContent = errorText(err);
+          mascot.setMood('sad');
         } finally {
           sending = false;
           if (submit.isConnected) {
@@ -180,17 +228,30 @@ export function createApp({ root, api, tokenStore, hub, win = window, storage = 
     const pill = root.querySelector('[data-region="server-pill"]');
     if (!pill) return;
     api.health().then(
-      () => patch(pill, badge('Servidor en línea', 'ok')),
-      () => patch(pill, badge('Servidor sin conexión', 'error')),
+      () => {
+        patch(pill, badge('Servidor en línea', 'ok'));
+        brandMascot?.setMood('idle');
+      },
+      () => {
+        patch(pill, badge('Servidor sin conexión', 'error'));
+        brandMascot?.setMood('sleep');
+      },
     );
   }
 
-  function showShell() {
+  function showShell({ celebrate = false } = {}) {
     teardownShell();
     let theme = readTheme();
-    patch(root, renderShell(theme));
+    patch(root, renderShell(theme, { quiet: mascotsQuiet() }));
     firstRoute = true;
+    const mascot = mountMascot(root.querySelector('.topbar [data-mascot]'), { win });
+    brandMascot = mascot;
+    if (celebrate) mascot.setMood('happy');
     cleanupShell.push(
+      () => {
+        mascot.destroy();
+        if (brandMascot === mascot) brandMascot = null;
+      },
       on(root, 'click', '[data-action="logout"]', async () => {
         const ok = await confirmDialog(doc, {
           title: '¿Salir del Studio?',
@@ -201,6 +262,17 @@ export function createApp({ root, api, tokenStore, hub, win = window, storage = 
         await hub.releasePort().catch(() => {});
         tokenStore.clear();
         showLogin();
+      }),
+      // Para quien no quiere nada moviéndose en pantalla (vale para todos los Clawdin y queda guardado).
+      on(root, 'click', '[data-action="mascot-quiet"]', (event, el) => {
+        const quiet = !mascotsQuiet();
+        try {
+          storage?.setItem(QUIET_KEY, quiet ? '1' : '0');
+        } catch {
+          // queda sólo para esta visita
+        }
+        setMascotsQuiet(quiet);
+        el.setAttribute('aria-pressed', String(quiet));
       }),
       on(root, 'click', '[data-action="theme"]', (event, el) => {
         theme = theme === 'light' ? 'dark' : 'light';
@@ -268,6 +340,7 @@ export function createApp({ root, api, tokenStore, hub, win = window, storage = 
   return {
     start() {
       applyTheme(readTheme());
+      setMascotsQuiet(readQuiet());
       win.addEventListener('hashchange', route);
       // El salto al contenido no toca el hash (si no, el router lo tomaría como ruta).
       on(doc.body, 'click', '.skip-link', (event) => {
