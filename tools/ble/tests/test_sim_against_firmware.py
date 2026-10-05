@@ -112,6 +112,44 @@ def test_destructive_prompts_from_the_simulator_are_never_approved(cli, hint):
     assert bp.find_decision(replies(events), "req_bad") == "deny"
 
 
+# La regla del cartel, igual que por el relay (prompt_banner.h): "Bash: " + 29
+# caracteres es justo lo que entra.
+@pytest.mark.parametrize("tool,hint,approvable", [
+    ("Bash", "x" * 29, True),                                   # justo el largo máximo
+    ("Bash", "x" * 30, False),                                  # uno más
+    ("Bash", "npm run build -- --watch=false --coverage", False),  # antes se aprobaba cortado
+    ("Bash", "ñ" * 29, True),                                   # UTF-8: un carácter cada una
+    ("Bash", "ñ" * 30, False),
+    ("Bash", "npm test\nnpm run x", False),                     # caracteres de control
+    ("", "npm test", False),                                    # sin herramienta
+])
+def test_what_does_not_fit_the_banner_goes_to_the_pc(cli, tool, hint, approvable):
+    assert bp.fits_banner(tool, hint) == approvable  # el simulador sabe lo mismo que el aparato
+    prompt = bp.prompt("req_long", tool, hint)
+    events = run(cli, *CONNECT, bp.snapshot(1, 0, 1, prompt_obj=prompt), "@advance 700", "@ring",
+                 "@decide req_long approved")
+    hb = next(e for e in events if e["ev"] == "heartbeat")
+    assert hb["prompt"]["needs_pc"] is (not approvable)
+    decisions = [e for e in events if e["ev"] == "decision"]
+    if approvable:
+        assert decisions[0]["outcome"] == "approved"
+        assert bp.find_decision(replies(events), "req_long") == "once"
+    else:
+        assert decisions[0]["outcome"] == "needs_pc"  # el giro va a la compu
+        assert decisions[1]["result"] == "blocked"    # y un "approved" a mano no pasa
+        assert bp.find_decision(replies(events), "req_long") is None
+        # Rechazar sí.
+        events = run(cli, *CONNECT, bp.snapshot(1, 0, 1, prompt_obj=prompt), "@advance 700", "@swipe")
+        assert bp.find_decision(replies(events), "req_long") == "deny"
+
+
+def test_banner_limit_is_the_firmware_one():
+    import re
+    header = (CLAWDIN / "director" / "prompt_banner.h").read_text(encoding="utf-8")
+    match = re.search(r"kBannerMaxChars = (\d+);", header)
+    assert match and int(match.group(1)) == bp.BANNER_MAX_CHARS
+
+
 def test_ids_with_escapes_come_back_exactly(cli):
     weird = 'req_"ñ"\\/ x'
     events = run(cli, *CONNECT, bp.snapshot(1, 0, 1, prompt_obj=bp.prompt(weird, "Bash", "ls")),

@@ -156,7 +156,7 @@ Claude Desktop ──BLE "Claude Clawdin"──▶ capa BLE ─▶ ClawdinFaceDi
    se cortó, o 30 s sin foto               OnBuddyDisconnected()       (si vuelve el mismo permiso, se reabre)
 
 director, con un permiso pendiente (capa "permiso", cara esperando, ícono según la herramienta):
-   giro ≥ 180° horario por el anillo  → "approved"     (salvo comando destructivo → en_la_compu, "needs_pc")
+   giro ≥ 180° horario por el anillo  → "approved"     (salvo destructivo o que no entra → en_la_compu, "needs_pc")
    deslizar hacia abajo o BOOT 1 s    → "denied"
    30 s sin decisión                  → "no_decision"  (cartel "Te esperan en la compu")
    ─▶ callback de la placa:
@@ -166,10 +166,10 @@ director, con un permiso pendiente (capa "permiso", cara esperando, ícono segú
 ```
 
 - Comandos destructivos (`rm -rf`, `git push --force`/`-f`, `git reset --hard`, `Remove-Item -Recurse`, `rd /s`, `del /f`, `format`, `mkfs`, `dd if=`, `:(){`, `> /dev/sd` y variantes cercanas, incluidos los alias de PowerShell y las líneas cortadas): el giro no aprueba, rechazar sí funciona. Un comando que no llega entero al aparato (más de 511 caracteres, caracteres de control), o que la PC marca como destructivo, también va a la compu.
-- **Lo que se aprueba con el cartel cortado no es igual por los dos caminos.** El cartel es una sola línea ("Bash: npm test", unos 35 caracteres). Por el relay, lo que no entra se decide en la compu (ni se manda; y si llega, el adaptador lo marca). Por BLE, un comando seguro que llegó entero pero no entra en la línea se ve cortado con ".." y el anillo lo aprueba igual. Ver [ble.md](ble.md#seguridad).
+- **Lo que no entra entero en el cartel se decide en la compu, por los dos caminos.** El cartel es una sola línea ("Bash: npm test", hasta 35 caracteres, con la herramienta y sin caracteres de control): `PromptFitsBanner` (`director/prompt_banner.h`), adentro de `PromptNeedsPc`, lo trata como un destructivo. Por el relay la PC ni lo manda; por BLE el giro contesta `needs_pc`. Ver [aviso-y-cortados.md](aviso-y-cortados.md#2-comandos-cortados-la-misma-regla-por-ble-y-por-el-relay).
 - Se ignoran toques y BOOT que empezaron antes de que el permiso estuviera 600 ms en pantalla de verdad (sin otro gesto encima, pantalla prendida).
 - Con un permiso pendiente no hay festejos; se postergan. De noche tampoco.
-- El modo bolsillo apaga la pantalla pero sigue procesando permisos y eventos.
+- El modo bolsillo apaga la pantalla pero sigue procesando permisos y eventos. Un permiso del relay con la pantalla apagada (bolsillo o brillo 0) la prende mientras dura y pide un pip (`BoardAction::PromptChime` → `PlaySound(OGG_POPUP)` en la tarea principal de xiaozhi, sólo en reposo y con volumen); de noche o en una charla, sólo la pantalla. Los de BLE y los avisos de una sola vía no la prenden. Ver [aviso-y-cortados.md](aviso-y-cortados.md#1-aviso-en-el-bolsillo).
 - La capa BLE vuelve a revisar antes de mandar `once`: nada destructivo, sólo el permiso pendiente, una vez, con el enlace cifrado.
 - Los ids `r-...` son del relay. Si Claude Desktop mandara uno así, la capa BLE lo pasa al director con un alias (`~...`) para que su decisión no se la quede el relay.
 
@@ -337,6 +337,7 @@ Qué se guarda:
 | Relay: protocolo firmado C++ ↔ Python (los mismos vectores) | `firmware/clawdin/tests/relay_vectors.json` en `test_relay.cc` (fw-host) y `tools/relay/tests/test_vectors.py` (relay) |
 | Relay: hook de Claude Code ↔ broker MQTT falso ↔ Clawdin de mentira | `tools/relay/tests/test_hook.py` |
 | Relay: adaptador ↔ director real; traspaso a BLE sin cerrar el prompt de Claude Desktop; consola del USB-C | `firmware/clawdin/tests/test_relay.cc` |
+| La regla del cartel, igual por BLE (`BuddyLink`) y por el relay (adaptador), con el director real; el aviso en el bolsillo | `firmware/clawdin/tests/test_prompt_rules.cc`, `test_pocket_alert.cc`, `tools/ble/tests` |
 | Hablar: puente ↔ `AuthManager` y `_handle_auth` reales de xiaozhi-server; `talk.js` ↔ Studio | `server/tests/test_studio_voice.py`, `server/tests/studio_voice_client.mjs` |
 | Hablar: el nginx de la guía pasa el WebSocket | `server/tests/test_deploy_studio.py` |
 | Piezas impresas ↔ medidas de la placa (holguras, paredes, estabilidad) | `design/3d/tests` |

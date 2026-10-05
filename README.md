@@ -200,7 +200,7 @@ Lo que falta para cerrar v1:
 - La primera compilación en GitHub Actions y probar en la placa (panel, táctil, IMU, AXP2101, rendimiento con el audio).
 - Desplegar el servidor y el Studio y probarlos con claves reales (latencia de punta a punta, voz real, persona de Claude, grabar por USB, un OTA completo).
 - Probar con la placa la capa BLE "Claude Clawdin" con Claude Desktop (la lista está en [docs/ble.md](docs/ble.md#probar-con-la-placa)).
-- Probar el relay con la placa y un broker real ([docs/relay.md](docs/relay.md#probar-con-la-placa)).
+- Probar el relay con la placa y un broker real ([docs/relay.md](docs/relay.md#probar-con-la-placa)), con el aviso en el bolsillo y la regla del cartel ([docs/aviso-y-cortados.md](docs/aviso-y-cortados.md#probar-con-la-placa)).
 - Probar Hablar con el server de voz de verdad ([docs/hablar.md](docs/hablar.md#probar-con-la-placa)).
 - Imprimir y armar el puck y el dock, y medir lo estimado ([design/3d/README.md](design/3d/README.md#probar-con-la-placa)).
 - Leer el VL53L0X del dock (IO17/IO18) en el firmware: hoy el dock sólo se detecta por VBUS.

@@ -704,6 +704,7 @@ void ble_svc_gatt_init(void);
     # ---- xiaozhi stubs (only what Clawdin uses, signatures copied from the real headers) ----
     "application.h": """#pragma once
 #include <functional>
+#include <string_view>
 #include "device_state.h"
 // audio/audio_service.h de xiaozhi: sólo lo que mira la capa BLE.
 class AudioService {
@@ -718,7 +719,23 @@ public:
     AudioService& GetAudioService();
     void Schedule(std::function<void()>&& callback);
     void ToggleChatState();
+    void PlaySound(const std::string_view& sound);
 };
+""",
+    # main/assets/lang_config.h lo genera scripts/gen_lang.py al compilar; los
+    # sonidos de assets/common (popup.ogg) están en todos los idiomas.
+    "assets/lang_config.h": """#pragma once
+#include <string_view>
+namespace Lang {
+    namespace Sounds {
+        extern const char ogg_popup_start[] asm("_binary_popup_ogg_start");
+        extern const char ogg_popup_end[] asm("_binary_popup_ogg_end");
+        static const std::string_view OGG_POPUP {
+        static_cast<const char*>(ogg_popup_start),
+        static_cast<size_t>(ogg_popup_end - ogg_popup_start)
+        };
+    }
+}
 """,
     "audio_codec.h": """#pragma once
 class AudioCodec {

@@ -125,7 +125,7 @@ def test_too_long_for_the_device_stays_on_the_pc(cfg, device):
 
 def test_banner_limit_is_the_firmware_one():
     import re
-    header = (RELAY.parents[1] / "firmware" / "clawdin" / "relay" / "relay_buddy_adapter.h").read_text(encoding="utf-8")
+    header = (RELAY.parents[1] / "firmware" / "clawdin" / "director" / "prompt_banner.h").read_text(encoding="utf-8")
     match = re.search(r"kBannerMaxChars = (\d+);", header)
     assert match and int(match.group(1)) == cr.BANNER_MAX_CHARS
 
@@ -135,6 +135,16 @@ def test_fits_banner():
     assert cr.banner_text("Bash", "") == "Bash"
     assert not cr.fits_banner("Bash", "ls\0rm -rf /")  # el C++ cortaría en el NUL
     assert not cr.fits_banner("x" * 36, "")
+    # La misma regla que el aparato (PromptFitsBanner): justo, uno más, UTF-8,
+    # caracteres de control y sin herramienta.
+    assert cr.fits_banner("Bash", "x" * 29)
+    assert not cr.fits_banner("Bash", "x" * 30)
+    assert cr.fits_banner("Bash", "ñ" * 29) and not cr.fits_banner("Bash", "ñ" * 30)
+    assert not cr.fits_banner("Bash", "ls\nrm x")
+    assert not cr.fits_banner("Bash", "ls\tx")
+    assert not cr.fits_banner("Bash", "ls\x7f")
+    assert not cr.fits_banner("Bash", "ls\x85")
+    assert not cr.fits_banner("", "npm test")
 
 
 @pytest.mark.parametrize("tool,tool_input", [

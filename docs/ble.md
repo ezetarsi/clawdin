@@ -32,8 +32,7 @@ Después se reconecta solo cada vez que los dos están prendidos, sin volver a p
 |---|---|
 | Alguna sesión trabajando | `trabajando` |
 | Un permiso pendiente | `esperando`, con el ícono de la herramienta (consola, edición, web) y el cartel "Bash: npm test" |
-| Un permiso destructivo, o que no llegó entero al aparato (ver [Seguridad](#seguridad)) | `esperando` con el cartel "En la compu: ..."; si girás, `en_la_compu` |
-| Un permiso seguro más largo que la línea del cartel (unos 35 caracteres con la herramienta) | `esperando` con el cartel cortado ("Bash: npm run build -- --wat.."); el giro lo aprueba igual |
+| Un permiso destructivo, que no llegó entero al aparato o que no entra entero en el cartel (35 caracteres con la herramienta; ver [Seguridad](#seguridad)) | `esperando` con el cartel "En la compu: ..."; si girás, `en_la_compu` |
 | Lo aprobaste o rechazaste en el aparato | `aprobado` / `denegado` |
 | Hay sesiones esperando pero el permiso no se puede identificar | cartel "Te esperan en la compu" |
 | Claude terminó su turno (`"completed": true` en la foto; si la PC no lo manda, un mensaje del asistente sin más herramientas) | `tarea_lista` (en modo oficina, cada 20 s como mucho) |
@@ -50,7 +49,7 @@ Los gestos y sus reglas (guarda de 600 ms, festejos, noche, bolsillo) son los de
 |---|---|---|
 | Giro de 180° o más en sentido horario por el borde | `approved` | `{"cmd":"permission","id":"…","decision":"once"}` |
 | Deslizar hacia abajo, o BOOT apretado 1 s | `denied` | `{"cmd":"permission","id":"…","decision":"deny"}` |
-| Giro sobre un comando destructivo | `needs_pc` | nada: decide la compu |
+| Giro sobre un comando destructivo o que no entra entero en el cartel | `needs_pc` | nada: decide la compu |
 | 30 s sin decidir | `no_decision` | nada: decide la compu |
 
 El `id` vuelve exactamente como vino (con sus escapes), aunque sea más largo que lo que guarda el director.
@@ -84,7 +83,7 @@ En el status, `heap` es la **RAM interna** libre: la que escasea (la placa de re
 - **La clave no va al log**, sólo a la pantalla.
 - **Nada destructivo se aprueba desde el aparato**, en tres capas: el director no aprueba (muestra `en_la_compu`), la capa BLE vuelve a revisar el comando antes de mandar `once` (aunque el director dijera `approved`), y un permiso que alguna vez fue destructivo queda así aunque la PC le cambie el texto, aunque mande el mismo id escrito con otros escapes (`"req_1"` y `"req_1"` son el mismo) y aunque vuelva después de un corte.
 - **Lo que no llega entero va a la compu:** un comando de más de 511 caracteres, uno que no vino o vino vacío, una herramienta que no vino, vino vacía o no es un texto, un carácter nulo o caracteres de control (también DEL y los C1, escapados o crudos) que esconden parte del texto (por ejemplo `ls\u0000; rm -rf /` o secuencias de escape de terminal), o una herramienta con un nombre larguísimo. En todos esos casos rechazar sí se puede.
-- **Lo que llega entero pero no entra en la pantalla sí se aprueba.** El cartel es una sola línea (unos 35 caracteres de "<herramienta>: <comando>"); un comando seguro más largo se ve cortado con ".." y el giro lo aprueba. El relay por MQTT es más estricto: lo que no entra en la línea no se lo manda a Clawdin ([relay.md](relay.md#qué-le-llega-a-clawdin)). Que las dos capas usen la misma regla está pendiente de decidir (aplicar el mismo límite por BLE dejaría afuera la mayoría de los comandos reales; ver "Probar con la placa" de relay.md, que pide medirlo).
+- **Lo que no entra entero en la pantalla tampoco se aprueba**, igual que por el relay. El cartel es una sola línea: `"<herramienta>: <comando>"` en 35 caracteres como mucho (contados en caracteres, no en bytes), con la herramienta y sin caracteres de control. Un comando seguro más largo ya no se aprueba cortado con "..": queda para la compu como un destructivo (el giro contesta `needs_pc`, rechazar sí se puede, la capa BLE no manda `once` aunque el director dijera `approved`, y queda así aunque la PC cambie el texto). Es la misma función para los dos caminos, `PromptFitsBanner` (`firmware/clawdin/director/prompt_banner.h`), adentro de `PromptNeedsPc`. El costo: muchos comandos reales se aprueban en la compu; ver [aviso-y-cortados.md](aviso-y-cortados.md#2-comandos-cortados-la-misma-regla-por-ble-y-por-el-relay).
 - **Los ids `r-...` son del relay** (la placa le ofrece primero a él cada decisión con ese prefijo). Si Claude Desktop mandara uno así, viaja al director con un alias (`~...`) y su decisión vuelve por BLE.
 - **Un id que no se puede devolver igual** (de 256 bytes o más) no se contesta nunca, ni para aprobar ni para rechazar: decide sólo la compu. El director igual muestra `denegado` si lo rechazás en el aparato.
 - **Un pedazo perdido nunca se pega.** Si la cola de bytes del aparato se llena (la tarea `clawdin_ble` se trabó), lo que no entró se pierde, la línea cortada se tira entera y también lo que llegue hasta el próximo `\n`. Así no puede armarse otra línea válida, por ejemplo un permiso sin la parte destructiva del comando. Si la PC escribió con respuesta, se entera del error.
@@ -152,7 +151,7 @@ En el `config.json` de las dos placas (`sdkconfig_append`): Bluetooth con NimBLE
 .venv\Scripts\python.exe tools\run_tests.py --only ble
 ```
 
-La suite `ble` compila `tools/ble/tests/buddy_link_cli.cc` (el `BuddyLink` y el director de verdad en un programa de consola) y le manda lo que arma el simulador: el escenario completo, permisos destructivos que nunca se aprueban, ids con escapes, silencio, líneas gigantes.
+La suite `ble` compila `tools/ble/tests/buddy_link_cli.cc` (el `BuddyLink` y el director de verdad en un programa de consola) y le manda lo que arma el simulador: el escenario completo, permisos destructivos que nunca se aprueban, los que no entran en el cartel (justo el largo, uno más, UTF-8, controles, sin herramienta), ids con escapes, silencio, líneas gigantes.
 
 ## buddy_sim.py: Claude Desktop de mentira, para la placa
 
@@ -209,3 +208,4 @@ En orden:
 21. **NVS:** `name` y `owner`, y los aprobados y rechazados, sobreviven un reinicio.
 22. **Horas conectado:** el `heap` del status (RAM interna) y las pilas no bajan con el tiempo, con el relay también conectado.
 23. **Permisos de Claude Code en la terminal:** con Claude Desktop conectado, pedir un permiso desde `claude` en una terminal (y desde el editor) y mirar si aparece en Hardware Buddy. Mientras Claude Desktop está conectado el relay no decide nada, así que si esas sesiones no aparecen, sus permisos no le llegan a Clawdin por ningún camino: anotarlo en la tabla de [relay.md](relay.md#qué-pasa-si-algo-falla) y decidir si el relay tiene que seguir con las sesiones de la terminal.
+24. **Comandos que no entran en el cartel:** `buddy_sim.py --hint` con 29 caracteres se aprueba con el giro; con 30 (o un `npm run build -- --watch=false` de verdad desde Claude Desktop), el cartel dice "En la compu: ...", el giro muestra `en_la_compu` y la decisión queda en la compu; deslizar lo rechaza. Contar cuántos permisos reales de un día quedan para la compu ([aviso-y-cortados.md](aviso-y-cortados.md#probar-con-la-placa)).

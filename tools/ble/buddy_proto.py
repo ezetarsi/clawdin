@@ -32,6 +32,23 @@ KEEPALIVE_S = 10.0  # la PC manda una foto al menos cada 10 s
 DEAD_AFTER_S = 30.0  # sin foto en 30 s, el aparato da la conexión por muerta
 
 
+# Lo que el cartel de Clawdin muestra entero: "<herramienta>: <texto>" en una
+# línea. Es la regla de PromptFitsBanner (firmware/clawdin/director/
+# prompt_banner.h; un test verifica el número), la misma que la del relay: lo
+# que no entra entero, el aparato no lo aprueba (el giro contesta needs_pc).
+BANNER_MAX_CHARS = 35
+
+
+def fits_banner(tool: str, hint: str) -> bool:
+    """Si el aparato puede aprobar este permiso por largo y caracteres (sin mirar si es destructivo)."""
+    if not tool:
+        return False
+    text = f"{tool}: {hint}" if hint else tool
+    if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in text):
+        return False
+    return len(text) <= BANNER_MAX_CHARS
+
+
 def encode(obj: dict[str, Any]) -> bytes:
     """Un mensaje como lo manda Claude Desktop: JSON compacto y '\\n'."""
     text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
@@ -252,14 +269,16 @@ def find_decision(replies: Iterable[Reply], prompt_id: str) -> str | None:
 
 
 def describe_decision(decision: str | None, destructive: bool) -> str:
+    """`destructive`: se decide en la compu (destructivo, o no entra entero en el cartel)."""
     if decision == "once":
         if destructive:
-            return "APROBÓ un comando destructivo: esto es un bug, no tendría que pasar"
+            return "APROBÓ un comando que se decide en la compu: esto es un bug, no tendría que pasar"
         return "aprobado en el aparato (giro por el anillo)"
     if decision == "deny":
         return "rechazado en el aparato (deslizar hacia abajo o BOOT 1 s)"
     if destructive:
-        return "sin respuesta: está bien, un comando destructivo se decide en la compu"
+        return ("sin respuesta: está bien, un comando destructivo o que no entra entero en el cartel "
+                "se decide en la compu")
     return "sin respuesta (nadie giró ni rechazó, o el aparato lo mandó a la compu)"
 
 

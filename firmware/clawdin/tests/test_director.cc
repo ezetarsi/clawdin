@@ -1014,12 +1014,14 @@ TEST(director_long_command_cannot_be_approved_from_the_device) {
     g.Heartbeat(1, 1, "p2", "Bash", harmless.c_str());
     CHECK(g.d.prompt_destructive());
 
-    // A 300-character command that fits (and is not destructive) is approvable.
+    // A 300-character command arrives whole (not truncated), but the banner
+    // shows one line: what is not seen whole goes to the PC (prompt_banner.h).
     std::string fits = "cd /proyecto && npm test -- ";
     while (fits.size() < 300) fits += "--watch=false ";
     Harness k;
     k.Heartbeat(1, 1, "p3", "Bash", fits.c_str());
-    CHECK(!k.d.prompt_destructive());
+    CHECK(k.d.open_prompt() != nullptr && !k.d.open_prompt()->hint_truncated);
+    CHECK(k.d.prompt_destructive());
     // 300 characters ending in rm -rf: destructive.
     std::string tail = fits + " && rm -rf build";
     Harness m;
@@ -1043,12 +1045,17 @@ TEST(director_destructive_check_covers_tool_and_pc_flag) {
     k.d.OnBuddyHeartbeat(hb, k.now);
     CHECK(k.d.prompt_destructive());
 
-    // A long MCP tool name (64 characters) is not truncated: approvable.
+    // A long MCP tool name (64 characters) is not truncated, but it does not
+    // fit the banner: to the PC. A short one with a short hint is approvable.
     const char* mcp = "mcp__github_enterprise_server__create_or_update_pull_request_v2";
     Harness m;
     m.Heartbeat(1, 1, "p4", mcp, "{\"title\": \"fix\"}");
-    CHECK(!m.d.prompt_destructive());
+    CHECK(m.d.prompt_destructive());
     CHECK(m.d.open_prompt() != nullptr && std::strcmp(m.d.open_prompt()->tool, mcp) == 0);
+    CHECK(!m.d.open_prompt()->tool_truncated);
+    Harness m2;
+    m2.Heartbeat(1, 1, "p6", "mcp__gh__issue", "{\"title\": \"fix\"}");
+    CHECK(!m2.d.prompt_destructive());
 
     // Same prompt id, the PC flags it later: it stays destructive.
     Harness n;

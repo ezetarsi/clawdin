@@ -53,6 +53,12 @@ SOURCES += [
     os.path.join(HERE, "test_destructive_vectors.cc"),
 ]
 
+# La regla del cartel, igual por BLE y por el relay, y el aviso en el bolsillo.
+SOURCES += [
+    os.path.join(HERE, "test_prompt_rules.cc"),
+    os.path.join(HERE, "test_pocket_alert.cc"),
+]
+
 INCLUDES = [
     os.path.join(CLAWDIN, "director"),
     os.path.join(CLAWDIN, "render"),

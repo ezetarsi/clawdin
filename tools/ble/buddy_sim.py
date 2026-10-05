@@ -177,7 +177,8 @@ async def run(bleak, args) -> int:
             print("Bonds borrados en Clawdin." if reply and reply.ok else "No contestó el unpair.")
             return 0 if reply and reply.ok else 1
 
-        destructive = looks_destructive(args.hint)
+        # Lo que el aparato manda a la compu: destructivo, o que no entra entero en el cartel.
+        destructive = looks_destructive(args.hint) or not bp.fits_banner(args.tool, args.hint)
         steps = bp.scenario(args.id, args.tool, args.hint, owner=args.owner, with_time=not args.no_time)
         for step in steps:
             await asyncio.sleep(step.delay_s)

@@ -77,9 +77,10 @@ HOOK_BUDGET_S = 50.0
 WATCHDOG_S = {"permission": 57.0, "notification": 30.0, "stop": 30.0}
 
 # Lo que entra en la línea del cartel de Clawdin, con el corrimiento contra el
-# quemado de la pantalla (kBannerMaxChars en relay_buddy_adapter.h; un test
-# verifica que sean iguales). El director muestra "<herramienta>: <texto>":
-# lo que no entra ahí no se ve, y lo que no se ve no se aprueba en el aparato.
+# quemado de la pantalla (kBannerMaxChars en firmware/clawdin/director/
+# prompt_banner.h; un test verifica que sean iguales). El director muestra
+# "<herramienta>: <texto>": lo que no entra ahí no se ve, y lo que no se ve no
+# se aprueba en el aparato (la misma regla por BLE y por el relay).
 BANNER_MAX_CHARS = 35
 
 # Herramientas integradas y el campo que muestra el cuadro de permiso. El resto
@@ -298,11 +299,18 @@ def banner_text(tool: str, hint: str) -> str:
 def fits_banner(tool: str, hint: str) -> bool:
     """Si el cartel de Clawdin muestra el pedido entero (una línea, sin cortar).
 
-    ToBannerAscii junta espacios seguidos y nunca alarga el texto: contar los
-    caracteres tal cual es el lado seguro. Un NUL lo cortaría en el C++.
+    El mismo criterio que PromptFitsBanner (prompt_banner.h): hace falta la
+    herramienta, nada de caracteres de control (un salto de línea escondería
+    otro comando; un NUL lo cortaría en el C++) y, como mucho,
+    BANNER_MAX_CHARS caracteres. ToBannerAscii junta espacios seguidos y nunca
+    alarga el texto: contar los caracteres tal cual es el lado seguro.
     """
+    if not tool:
+        return False
     text = banner_text(tool, hint)
-    return "\0" not in text and len(text) <= BANNER_MAX_CHARS
+    if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in text):
+        return False
+    return len(text) <= BANNER_MAX_CHARS
 
 
 def is_sensitive_path(path) -> bool:
