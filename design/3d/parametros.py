@@ -71,6 +71,12 @@ MICROFONOS = ((-18.2, 10.4), (-17.1, -12.6))
 # Los conectores MX1.25 de batería y parlante, que asoman por la tapa de la -B.
 CONECTOR_BAT = (-6.4, 14.3)
 CONECTOR_SPK = (5.8, 14.3)
+# Lo que ocupan, enchufados y con los cables doblados, por arriba de la tapa de
+# la -B (hacia el domo): las fichas MX1.25 y la tira de 8 pines del header con
+# los cables soldados. La batería no los puede pisar (tests/test_cad.py).
+FICHA = (7.0, 5.0)               # huella de la ficha enchufada con su cable (a, b)
+FICHAS_ASOMAN = 3.0              # cuánto suben las fichas MX1.25 sobre la tapa
+TIRA_ASOMA = 3.0                 # cuánto sube la tira de 8 con los cables (doblados, de perfil bajo)
 # Botones PWR y BOOT, de costado: ángulo de frente (0 = 3 en punto, antihorario).
 BOTON_PWR_ANGULO = 35.3
 BOTON_BOOT_ANGULO = -31.4
@@ -84,22 +90,30 @@ BATERIA_HOLGURA = 0.3            # alrededor y arriba (la LiPo se hincha un poco
 PARLANTE = (30.0, 20.0, 4.5)     # parlante 2030 en cajita (ancho, alto, espesor)
 
 IMAN = (4.0, 2.0)                # imán de neodimio Ø4 x 2 (N52 o N35)
+IMAN_BR = (1.18, 1.45)           # remanencia en tesla: N35 (el más flojo) y N52 (el más fuerte)
 # Contactos pogo magnéticos RTLECS 2P (paso 2,54): cada par es un macho (resortes)
 # y una hembra (plana). Medidas del cuerpo plástico (largo, ancho, alto).
 POGO_MACHO = (12.0, 5.0, 5.0)
 POGO_HEMBRA = (12.0, 5.0, 4.0)
 POGO_RECORRIDO = 0.8             # cuánto asoman los resortes del macho
+POGO_RESORTE_N = 0.4             # fuerza de cada resorte comprimido (4 pines)
+POGO_IMAN_N = 1.0                # los RTLECS traen imanes propios: atracción por par
 
 VL53_PLACA = (25.0, 10.7, 1.6)   # módulo GY-530 / VL53L0X (ancho, alto, PCB)
 VL53_COMPONENTES = 2.6           # lo que sobresale adelante del PCB
 VL53_SENSOR_ALTURA = 5.35        # centro del sensor desde el borde inferior del módulo
+VL53_CONO = 25.0                 # campo de visión (cono completo) del VL53L0X
 USBC_PLACA = (14.0, 12.0, 1.6)   # placa del USB-C hembra (ancho, alto, PCB)
 USBC_BOCA = (9.2, 3.4)           # receptáculo visto de frente
 USBC_BOCA_ALTURA = 1.7           # centro de la boca sobre el PCB
+# El sobremoldeado más grande que admite la norma, y hasta dónde tiene que poder
+# llegar (desde el frente del receptáculo) para que el enchufe entre entero.
+USBC_SOBREMOLDEADO = (12.35, 6.5)
+USBC_SOBREMOLDEADO_HASTA = 0.5
 
 TORNILLO_DOMO = 12.0             # M2 x 12: domo -> postes de la placa
 TORNILLO_BASE = 6.0              # M2 x 6: base del dock -> insertos del cuerpo
-TORNILLO_CABEZA = (3.8, 1.3)     # M2 cabeza cilíndrica (diámetro, alto)
+TORNILLO_CABEZA = (3.8, 1.3)     # M2 cabeza cilíndrica ranurada DIN 84 (diámetro, alto)
 INSERTO = (3.2, 4.0)             # inserto M2 a calor: agujero (diámetro, profundidad)
 
 # ---------------------------------------------------------------------------
@@ -111,14 +125,27 @@ HOLGURA_ENCASTRE = 0.3           # puck <-> pinzas y cuna del dock (radial)
 IMAN_ALOJAMIENTO = (4.2, 2.1)    # diámetro x profundidad
 POGO_HOLGURA = 0.2               # por lado
 AGUJERO_M2 = 2.4                 # pasante para M2
-AVELLANADO_M2 = 4.3              # alojamiento de la cabeza M2
+AVELLANADO_M2 = 4.3              # alojamiento (cilíndrico) de la cabeza M2
+# Imanes: el alojamiento es de 4,2 x 2,1 en las dos piezas. En el domo abre hacia
+# adentro, con DOMO_FONDO - 2,1 de piel hacia la espalda; en el dock arranca
+# IMAN_DOCK_HUNDIDO adentro de la placa. Esa separación entre imanes (2,1 mm) es
+# la que deja sacar el puck sin tirones (analisis.fuerza_para_sacar_n).
+IMAN_DOCK_HUNDIDO = 1.3
+MARCA_VBUS = (1.5, 0.4)          # "píxel" hundido al lado del contacto VBUS (lado, hondo)
 
 # ---------------------------------------------------------------------------
 # Domo trasero del puck
 # ---------------------------------------------------------------------------
 DOMO_FONDO = 2.8                 # imanes de 2,1 + 0,7 de piel (3-4 capas)
 DOMO_PARED = 1.8
-DOMO_CHAFLAN = 4.0               # chaflán a 45° en el borde trasero (imprime sin soportes)
+DOMO_ACHIQUE = 0.1               # el domo, 0,1 más chico que la -B: el PLA sale más grande por fuera
+# Chaflán a 45° en el borde trasero: guía para entrar en la cuna y evita la "pata
+# de elefante". Alrededor de los tres tornillos la pared queda vertical.
+DOMO_CHAFLAN = 4.0
+POGO_BOCA = 0.4                  # chaflán en la boca de los bolsillos de pogos (contra la cama)
+# Chaveta a las 6: un diente del domo que entra en una ranura de la cuna. El puck
+# sólo apoya derecho y los pogos quedan alineados (ancho, cuánto asoma, juego).
+CHAVETA = (4.0, 1.2, 0.3)
 DOMO_HUECO_CABLES = 3.0          # entre la tapa de la -B y la batería (fichas MX1.25, header)
 # Alto total: fondo + parlante + batería (con holguras) + hueco de cables.
 DOMO_ALTO = round(DOMO_FONDO + PARLANTE[2] + 0.3 + BATERIA[2] + BATERIA_HOLGURA + DOMO_HUECO_CABLES, 2)
@@ -159,19 +186,23 @@ PINZA_ARRIBA = 12.0              # hasta dónde sube la pinza (b)
 PINZA_ABAJO = -14.0
 PINZA_BRAZO = -2.0               # dónde arranca el brazo que asoma del cuerpo (b)
 PINZA_ATRAS = -4.0               # desde dónde arranca (c)
+# Para sacarlo, el puck se vuelca hacia adelante sobre el borde de la cuna o se
+# desliza para arriba: arriba del diámetro horizontal las pinzas son paredes
+# rectas, no lo encierran.
 PINZA_V = (5.0, 7.0)             # la V que separa los dos dedos (ancho arriba, hondo)
 CUNA_ANCHO = 15.0                # la cuna toca el puck entre a = ±15 (±35° de las 6)
 ALIVIO = 3.0                     # luz entre el dock y el puck fuera de cuna y pinzas
 FRENTE_LIBRE = 1.0               # nada del dock más adelante que la pantalla menos esto
-PLACA_ESPESOR = 4.7              # placa de apoyo detrás del puck, hasta el lastre (imán 2,1 + 1,6 + 1)
+PLACA_ESPESOR = 5.0              # placa de apoyo detrás del puck, hasta el lastre (imán 2,1 + 1,3 + 1,6)
 SONIDO_HUECO = 1.5               # rebaje bajo la rejilla del parlante y canaleta de salida
 SONIDO_CANAL = 8.0
 PATAS_X = (-24.75, -13.75, 13.75, 24.75)   # columnas 3, 5, 10 y 12 del sprite
-PATA = (PIXEL, 2.75, 2 * PIXEL)  # ancho, cuánto asoman adelante, alto
-# Lastre: monedas o arandelas de acero en dos cavidades, cerradas por la tapa.
+PATA = (PIXEL, PIXEL, 2 * PIXEL)  # ancho, cuánto asoman adelante (un píxel entero), alto
+# Lastre: balines de acero en dos cavidades, cerradas por la base. Arandelas o
+# monedas no: por la forma de las cavidades entran entre 37 y 72 g.
 LASTRE_MIN_G = 100.0
 LASTRE_DENSIDAD = 7.85           # acero, g/cm³
-LASTRE_LLENADO = 0.6             # fracción del volumen que ocupan las arandelas
+LASTRE_LLENADO = 0.6             # fracción del volumen que ocupan los balines (esferas al azar)
 LASTRE_X = (9.5, 30.0)           # |x| de cada cavidad
 LASTRE_Y = (40.0, 61.5)          # adelante la recorta la placa de apoyo
 LASTRE_ALTO = 28.0               # paredes verticales; después techo a 45°
@@ -180,8 +211,16 @@ LASTRE_ALTO = 28.0               # paredes verticales; después techo a 45°
 BASE_TORNILLOS = ((-18.5, 9.0), (18.5, 9.0), (-28.0, 64.8), (28.0, 64.8))
 CANAL = (6.0, 6.0)               # canal de cables bajo el cuerpo (ancho, alto sobre la tapa)
 PARED_FRENTE = 2.0               # pared delante del VL53L0X
-VENTANA_VL53 = (9.0, 5.0)
-PARED_ATRAS = 2.5                # pared detrás del USB-C
+VL53_INCLINACION = 20.0          # el módulo mira 20° para arriba: el cono no toca la mesa
+VENTANA_VL53 = 4.0               # lado de la ventana cuadrada junto al sensor (después se abre con el cono)
+PARED_ATRAS = 2.5                # pared detrás del USB-C (con un rebaje para el sobremoldeado)
+BASE_REBAJE_USB = 1.0            # la base baja 1 mm bajo el enchufe USB-C
+# Patitas de goma autoadhesivas (obligatorias: sin ellas el PLA patina): centros,
+# diámetro y alto. El dock apoya en ellas.
+PATITAS = ((-35.0, 4.5), (35.0, 4.5), (-35.0, 65.5), (35.0, 65.5))
+PATITA = (8.0, 2.0)
+PATITA_MU = 0.6                  # roce goma - mesa
+FUERZA_SACAR_MAX = 3.0           # N: sacar el puck sosteniendo el dock, sin tirones
 
 # Masas para el centro de masa (gramos).
 MASA_CARCASA_PLACA = 38.0        # -B con la placa y el vidrio
@@ -214,6 +253,9 @@ FUENTES: dict[str, tuple[str, str]] = {
     "MICROFONOS": ("MEDIR", "medidos en píxeles sobre [W2]; además hay que ver por dónde escucha la -B"),
     "CONECTOR_BAT": ("MEDIR", "medido en píxeles sobre [W2]"),
     "CONECTOR_SPK": ("MEDIR", "medido en píxeles sobre [W2]"),
+    "FICHA": ("MEDIR", "MX1.25 2P enchufada, con el cable doblado"),
+    "FICHAS_ASOMAN": ("MEDIR", "cuánto suben las fichas MX1.25 sobre la tapa de la -B"),
+    "TIRA_ASOMA": ("MEDIR", "cuánto sube la tira de 8 con los cables soldados sobre la tapa de la -B"),
     "BOTON_PWR_ANGULO": ("MEDIR", "medido en píxeles sobre [W2]"),
     "BOTON_BOOT_ANGULO": ("MEDIR", "medido en píxeles sobre [W2]"),
     "BATERIA": ("MEDIR", "503030 típica: 5 x 30 x 30; medir la que llegue"),
@@ -221,18 +263,25 @@ FUENTES: dict[str, tuple[str, str]] = {
     "BATERIA_HOLGURA": ("diseño", "lugar para que se hinche un poco"),
     "PARLANTE": ("MEDIR", "2030 típico; el espesor varía entre 4 y 5; la boca, ¿en el centro de la cara?"),
     "IMAN": ("confirmada", "imán comprado Ø4 x 2"),
+    "IMAN_BR": ("confirmada", "remanencia típica de N35 (1,17-1,21 T) y N52 (1,42-1,47 T)"),
     "POGO_MACHO": ("MEDIR", "RTLECS 2P: medidas del cuerpo estimadas"),
     "POGO_HEMBRA": ("MEDIR", "RTLECS 2P: medidas del cuerpo estimadas"),
     "POGO_RECORRIDO": ("MEDIR", "cuánto asoman los resortes"),
+    "POGO_RESORTE_N": ("MEDIR", "fuerza de los resortes: típico 30-50 gf por pin"),
+    "POGO_IMAN_N": ("MEDIR", "atracción de los imanes propios de cada par RTLECS"),
     "VL53_PLACA": ("MEDIR", "GY-530 típico 25 x 10,7"),
     "VL53_COMPONENTES": ("MEDIR", "alto de componentes del módulo"),
     "VL53_SENSOR_ALTURA": ("MEDIR", "sensor en el centro del módulo"),
+    "VL53_CONO": ("confirmada", "hoja de datos ST del VL53L0X: FoV 25°"),
     "USBC_PLACA": ("MEDIR", "placa de USB-C hembra con CC 5,1k (varía según el vendedor)"),
     "USBC_BOCA": ("confirmada", "estándar USB-C: 8,94 x 3,26"),
     "USBC_BOCA_ALTURA": ("MEDIR", "altura del receptáculo sobre la plaquita"),
+    "USBC_SOBREMOLDEADO": ("confirmada", "norma USB Type-C (USB-IF): sobremoldeado de hasta 12,35 x 6,5"),
+    "USBC_SOBREMOLDEADO_HASTA": ("diseño", "norma USB Type-C: el sobremoldeado apoya a 6,5 o menos del "
+                                 "datum, ~6,2 adentro del frente del receptáculo"),
     "TORNILLO_DOMO": ("diseño", "M2 x 12"),
     "TORNILLO_BASE": ("diseño", "M2 x 6"),
-    "TORNILLO_CABEZA": ("confirmada", "ISO 1207 / DIN 84 M2: cabeza Ø3,8 x 1,3"),
+    "TORNILLO_CABEZA": ("confirmada", "ISO 1207 / DIN 84 M2: cabeza Ø3,8 x 1,3 (Allen DIN 912: 3,8 x 2,0)"),
     "INSERTO": ("MEDIR", "insertos M2 a calor: el agujero depende de la marca (3,2 típico)"),
     "CAMA": ("diseño", "cama de 220 x 220"),
     "PARED_MIN": ("diseño", "4 perímetros de 0,4"),
@@ -241,13 +290,19 @@ FUENTES: dict[str, tuple[str, str]] = {
     "POGO_HOLGURA": ("diseño", "0,2 por lado; se pega con una gota de cianoacrilato"),
     "AGUJERO_M2": ("diseño", "pasante M2"),
     "AVELLANADO_M2": ("diseño", "cabeza Ø3,8 + 0,5"),
+    "IMAN_DOCK_HUNDIDO": ("diseño", "2,1 mm entre imanes: se saca sin tirones y alcanza para los resortes"),
+    "MARCA_VBUS": ("diseño", "un píxel hundido"),
     "DOMO_FONDO": ("diseño", "imán 2,1 + 0,7"),
     "DOMO_PARED": ("diseño", ""),
-    "DOMO_CHAFLAN": ("diseño", "45°"),
+    "DOMO_ACHIQUE": ("diseño", "probar el domo en prueba_anillo"),
+    "DOMO_CHAFLAN": ("diseño", "45°, guía de entrada"),
+    "POGO_BOCA": ("diseño", "contra la pata de elefante"),
+    "CHAVETA": ("diseño", "traba el giro: pogos e imanes quedan enfrentados"),
     "DOMO_HUECO_CABLES": ("MEDIR", "cuánto asoman de la -B las fichas MX1.25 y los cables del header"),
     "DOMO_ALTO": ("diseño", "acordado ~15,9"),
     "PUCK_ESPESOR": ("diseño", "acordado ~28"),
-    "COLUMNA_PARED": ("diseño", ""),
+    "COLUMNA_PARED": ("diseño", "excepción a PARED_MIN: la cabeza aprieta el piso de la columna, no la "
+                      "pared; con 1,6 la batería no pasa entre las columnas"),
     "TORNILLO_ENGANCHE": ("diseño", "menos que POSTE_ALTO para no tocar la placa"),
     "PARLANTE_CENTRO": ("diseño", "ubicación del parlante en el domo"),
     "BATERIA_CENTRO": ("diseño", "búsqueda entre las columnas"),
@@ -259,7 +314,7 @@ FUENTES: dict[str, tuple[str, str]] = {
     "POGOS": ("diseño", "cerca del header (abajo)"),
     "MIC_CONDUCTOS": ("diseño", "apagar si la -B escucha por el costado"),
     "MIC_CONDUCTO": ("diseño", ""),
-    "MIC_TORRE": ("diseño", ""),
+    "MIC_TORRE": ("diseño", "excepción a PARED_MIN: 1,0-1,3 alrededor de la canaleta (no hace fuerza)"),
     "PIXEL": ("diseño", "88 mm / 16 píxeles"),
     "BASE": ("diseño", "acordado ~90 x 70"),
     "CUERPO_ANCHO": ("diseño", ""),
@@ -282,18 +337,24 @@ FUENTES: dict[str, tuple[str, str]] = {
     "SONIDO_HUECO": ("diseño", ""),
     "SONIDO_CANAL": ("diseño", ""),
     "PATAS_X": ("diseño", "sprite CLAWD de studio/js/pixel.js"),
-    "PATA": ("diseño", ""),
+    "PATA": ("diseño", "asoman un píxel: tiran sombra y se leen como patas"),
     "LASTRE_MIN_G": ("diseño", "acordado >= 100 g"),
     "LASTRE_DENSIDAD": ("confirmada", "acero"),
-    "LASTRE_LLENADO": ("MEDIR", "depende de las arandelas o monedas; 0,6 es conservador"),
+    "LASTRE_LLENADO": ("MEDIR", "balines de acero de 4,5 mm: esferas al azar ocupan ~0,6; pesar lo que entra"),
     "LASTRE_X": ("diseño", ""),
     "LASTRE_Y": ("diseño", ""),
     "LASTRE_ALTO": ("diseño", ""),
     "BASE_TORNILLOS": ("diseño", "en material macizo, lejos del lastre y los bolsillos"),
     "CANAL": ("diseño", ""),
     "PARED_FRENTE": ("diseño", ""),
-    "VENTANA_VL53": ("diseño", "cono de 25° del VL53L0X"),
+    "VL53_INCLINACION": ("diseño", "el borde de abajo del cono (25°) queda 7,5° arriba del horizonte"),
+    "VENTANA_VL53": ("diseño", "se abre con el cono de 25° del VL53L0X"),
     "PARED_ATRAS": ("diseño", ""),
+    "BASE_REBAJE_USB": ("diseño", "lugar para el sobremoldeado del cable"),
+    "PATITAS": ("diseño", "en las esquinas, a ras del borde (el apoyo más grande), lejos de los tornillos"),
+    "PATITA": ("MEDIR", "patitas de goma autoadhesivas Ø8 x 2 (tipo Bumpon)"),
+    "PATITA_MU": ("MEDIR", "goma sobre madera o melamina: 0,6-0,9"),
+    "FUERZA_SACAR_MAX": ("diseño", "un tirón suave con dos dedos"),
     "MASA_CARCASA_PLACA": ("MEDIR", "pesar la -B con la placa"),
     "MASA_BATERIA": ("MEDIR", "503030 típica"),
     "MASA_PARLANTE": ("MEDIR", ""),

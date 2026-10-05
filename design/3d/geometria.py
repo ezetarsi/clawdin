@@ -35,11 +35,28 @@ def cilindro_eje(p0, p1, r: float, segmentos: int = SEGMENTOS_CHICOS) -> Manifol
     eje = p1 - p0
     largo = float(np.linalg.norm(eje))
     z = eje / largo
-    x = np.cross([0.0, 0.0, 1.0], z) if abs(z[2]) < 0.99 else np.array([1.0, 0.0, 0.0])
-    x /= np.linalg.norm(x)
-    y = np.cross(z, x)
+    x, y = _base_ortonormal(z)
     m = np.column_stack([x, y, z, p0])
     return Manifold.cylinder(largo, r, r, segmentos).transform(m)
+
+
+def _base_ortonormal(z: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    x = np.cross([0.0, 0.0, 1.0], z) if abs(z[2]) < 0.99 else np.array([1.0, 0.0, 0.0])
+    x /= np.linalg.norm(x)
+    return x, np.cross(z, x)
+
+
+def cono(apice, direccion, semiangulo: float, largo: float, segmentos: int = 48) -> Manifold:
+    """Cono macizo con la punta en ``apice``, abierto ``semiangulo`` grados hacia
+    ``direccion`` y de ``largo`` mm (el campo de visión de un sensor)."""
+    apice, d = np.asarray(apice, float), np.asarray(direccion, float)
+    d = d / np.linalg.norm(d)
+    x, y = _base_ortonormal(-d)
+    # manifold3d pide el radio de abajo positivo: la base va en la punta lejana y
+    # el cilindro sube (hacia -d) hasta cerrarse en el ápice.
+    m = np.column_stack([x, y, -d, apice + largo * d])
+    radio = largo * math.tan(math.radians(semiangulo))
+    return Manifold.cylinder(largo, radio, 0.0, segmentos).transform(m)
 
 
 def _antihorario(poligono) -> np.ndarray:

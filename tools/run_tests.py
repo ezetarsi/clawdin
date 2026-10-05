@@ -167,7 +167,7 @@ def find_python() -> str:
 
 
 def find_cad_python(default: str) -> str:
-    """design/3d/.venv (manifold3d, trimesh) si existe; si no, el del repo."""
+    """design/3d/.venv (manifold3d) si existe; si no, el del repo."""
     base = REPO / "design" / "3d" / ".venv"
     for candidate in (base / "Scripts" / "python.exe", base / "bin" / "python"):
         if candidate.is_file():

@@ -34,8 +34,9 @@ def camara(azimut: float, elevacion: float) -> np.ndarray:
 
 def render(objetos, azimut: float, elevacion: float, ancho: int = 900, alto: int = 700,
            ss: int = 2, margen: float = 0.08, titulo: str | None = None,
-           luz=(-0.45, 0.55, 0.70)) -> Image.Image:
-    """``objetos``: lista de (vértices Nx3, caras Mx3, color RGB)."""
+           luz=(-0.45, 0.55, 0.70), rotulos=()) -> Image.Image:
+    """``objetos``: lista de (vértices Nx3, caras Mx3, color RGB). ``rotulos``:
+    (punto xyz, texto) que se escriben sobre la imagen, centrados en el punto."""
     rot = camara(azimut, elevacion)
     W, H = ancho * ss, alto * ss
     todos = np.vstack([v for v, _, _ in objetos]) @ rot.T
@@ -121,9 +122,17 @@ def render(objetos, azimut: float, elevacion: float, ancho: int = 900, alto: int
     img[borde] = np.array(TINTA, float) / 255 * 0.9 + img[borde] * 0.1
 
     out = Image.fromarray((img * 255).astype(np.uint8)).resize((ancho, alto), Image.LANCZOS)
+    dib = ImageDraw.Draw(out)
     if titulo:
-        dib = ImageDraw.Draw(out)
         dib.text((18, 14), titulo, fill=TINTA, font=_fuente(20))
+    fuente = _fuente(17)
+    for punto, texto in rotulos:
+        q = np.asarray(punto, float) @ rot.T
+        x = ((q[0] - cx) * escala + W / 2) / ss
+        y = (H / 2 - (q[1] - cy) * escala + off_y) / ss
+        caja = dib.textbbox((x, y), texto, font=fuente, anchor="mm")
+        dib.rectangle((caja[0] - 4, caja[1] - 2, caja[2] + 4, caja[3] + 2), fill=FONDO, outline=TINTA)
+        dib.text((x, y), texto, fill=TINTA, font=fuente, anchor="mm")
     return out
 
 

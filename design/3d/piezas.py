@@ -4,14 +4,15 @@ Imprimibles:
     domo()            domo trasero del puck (se atornilla a la carcasa -B)
     dock_cuerpo()     Clawd en vóxeles: cuerpo, cuna, pinzas, patas, placa de apoyo
     dock_base()       base del dock: placa de 90 x 70 que cierra por abajo lastre y cables
-    prueba_anillo()   anillo con el diámetro de la cuna: ¿entra la -B con 0,3 de juego?
+    prueba_anillo()   anillo con el diámetro de la cuna: ¿entran la -B y el domo con 0,3 de juego?
     prueba_postes()   disco con los 3 tornillos, el header, las fichas y los micrófonos
-    prueba_cuna()     rebanada de 8 mm de la cuna y las pinzas, a la altura del USB-C
-    prueba_imanes_pogo()  alojamientos de imanes (Ø4,0 / 4,2 / 4,4), pogos e inserto
+    prueba_pinzas()   rebanada horizontal del dock a la altura del USB-C, parada como el dock
+    prueba_placa()    trozo del dock con la cuna, la ranura de la chaveta, dos imanes y los pogos
+    prueba_imanes_pogo()  alojamientos de imanes (Ø4,0 / 4,2 / 4,4), pogos, inserto y M2
 
 Referencias (no se imprimen; sirven para el conjunto, los renders y los tests):
     carcasa_b(), bateria(), parlante(), imanes_puck(), imanes_dock(),
-    pogos_hembra(), pogos_macho(), ojos_pantalla()
+    pogos_hembra(), pogos_macho(), fichas(), patitas(), ojos_pantalla()
 
 Todo se calcula una vez (``functools.cache``): las funciones devuelven siempre el
 mismo sólido.
@@ -30,6 +31,7 @@ from geometria import (SEGMENTOS, MarcoPuck, caja, casco, cilindro, esquinas, pr
                        revolucion, union)
 
 R = P.CARCASA_DIAMETRO / 2
+R_DOMO = R - P.DOMO_ACHIQUE
 R_ENCASTRE = R + P.HOLGURA_ENCASTRE          # radio de la cuna y las pinzas
 A_PINZA = R_ENCASTRE * math.cos(math.radians(P.PINZA_ABRAZO))   # cara interna de las pinzas
 B_MUESCA = R_ENCASTRE * math.sin(math.radians(P.PINZA_MUESCA))
@@ -63,7 +65,31 @@ def radio_columna() -> float:
 
 def _exterior_domo() -> Manifold:
     h, ch = P.DOMO_ALTO, P.DOMO_CHAFLAN
-    return revolucion([(0, 0), (R - ch, 0), (R, ch), (R, h), (0, h)])
+    exterior = revolucion([(0, 0), (R_DOMO - ch, 0), (R_DOMO, ch), (R_DOMO, h), (0, h)])
+    # Alrededor de cada tornillo la pared baja vertical hasta la cama: el chaflán
+    # cortaría el alojamiento de la cabeza. El radio deja PARED_MIN medida en
+    # perpendicular al chaflán donde éste arranca.
+    entero = revolucion([(0, 0), (R_DOMO, 0), (R_DOMO, ch), (0, ch)])
+    radio = P.AVELLANADO_M2 / 2 + P.PARED_MIN / math.cos(math.radians(45)) + 0.4
+    rellenos = union([cilindro(radio, 0, ch, a, b) for a, b in P.POSTES]) ^ entero
+    return union([exterior, rellenos, chaveta()])
+
+
+def chaveta() -> Manifold:
+    """El diente de las 6 (marco del puck): entra en la ranura de la cuna. Abajo
+    (hacia la cama) tiene una rampa a 45°, sin voladizo."""
+    ancho, asoma, _ = P.CHAVETA
+    h, ch = P.DOMO_ALTO, P.DOMO_CHAFLAN
+    r0, r1 = R_DOMO - 1.0, R + asoma
+    perfil = [(r0, ch), (r1, ch + (r1 - r0)), (r1, h), (r0, h)]      # (radio, c)
+    return casco([(a, -r, c) for a in (-ancho / 2, ancho / 2) for r, c in perfil])
+
+
+def ranura_chaveta() -> Manifold:
+    """La ranura de la cuna (marco del puck), abierta hacia el puck y hacia adelante:
+    el puck entra o sale desde arriba, volcándolo o tirando de frente."""
+    ancho, asoma, juego = P.CHAVETA
+    return caja(-ancho / 2 - juego, ancho / 2 + juego, -(R + asoma + juego), -R + 1.0, 0.0, GRANDE)
 
 
 def _refuerzo_hacia_la_pared(a: float, b: float, radio: float, c0: float, c1: float) -> Manifold:
@@ -79,9 +105,9 @@ def _refuerzo_hacia_la_pared(a: float, b: float, radio: float, c0: float, c1: fl
 def domo() -> Manifold:
     h, f, t = P.DOMO_ALTO, P.DOMO_FONDO, P.DOMO_PARED
     exterior = _exterior_domo()
-    r_in = R - t
+    r_in = R_DOMO - t
     # Chaflán interior paralelo al de afuera, a "t" de distancia.
-    r1 = (R - P.DOMO_CHAFLAN) + f - t * math.sqrt(2)
+    r1 = (R_DOMO - P.DOMO_CHAFLAN) + f - t * math.sqrt(2)
     interior = revolucion([(0, f), (r1, f), (r_in, f + (r_in - r1)), (r_in, h + 1), (0, h + 1)])
     cuerpo = exterior - interior
 
@@ -95,14 +121,21 @@ def domo() -> Manifold:
     for a, b in P.POSTES:
         agujeros.append(cilindro(P.AGUJERO_M2 / 2, -1, h + 1, a, b))
         agujeros.append(cilindro(P.AVELLANADO_M2 / 2, -1, cb, a, b))
+    # Imanes: el alojamiento abre hacia adentro y deja piel hacia la espalda. Se
+    # pegan desde adentro y la atracción del dock los aprieta contra la piel (no
+    # los puede arrancar); además se imprime sin puentes.
     d, prof = P.IMAN_ALOJAMIENTO
     for a, b in P.IMANES:
-        agujeros.append(cilindro(d / 2, -1, prof, a, b))
+        agujeros.append(cilindro(d / 2, f - prof, f + 1, a, b))
+    # Pogos hembra: pasantes, con un chaflán en la boca (la que toca la cama).
     largo, ancho, _ = P.POGO_HEMBRA
-    hol = P.POGO_HOLGURA
+    hol, e = P.POGO_HOLGURA, P.POGO_BOCA
     for a, b in P.POGOS:
-        agujeros.append(caja(a - largo / 2 - hol, a + largo / 2 + hol, b - ancho / 2 - hol,
-                             b + ancho / 2 + hol, -1, f + 0.5))
+        a0, a1, b0, b1 = a - largo / 2 - hol, a + largo / 2 + hol, b - ancho / 2 - hol, b + ancho / 2 + hol
+        agujeros.append(caja(a0, a1, b0, b1, -1, f + 0.5))
+        agujeros.append(casco(np.vstack([esquinas(a0 - e, a1 + e, b0 - e, b1 + e, -1, 0),
+                                         esquinas(a0, a1, b0, b1, e, e)])))
+    agujeros.append(marca_vbus(-1, P.MARCA_VBUS[1]))
     agujeros += rejilla()
     if P.MIC_CONDUCTOS:
         ancho_c, prof_c = P.MIC_CONDUCTO
@@ -129,13 +162,33 @@ def rejilla() -> list[Manifold]:
     return out
 
 
+def contacto_vbus() -> tuple[float, float]:
+    """Dónde va el pin VBUS (marco del puck): par de abajo, a la izquierda mirando de frente."""
+    a, b = min(P.POGOS, key=lambda p: p[1])
+    return a - P.HEADER_PASO / 2, b
+
+
+def marca_vbus(c0: float, c1: float) -> Manifold:
+    """Un píxel hundido al costado del pogo, del lado del contacto VBUS."""
+    a, b = contacto_vbus()
+    lado = P.MARCA_VBUS[0]
+    borde = a + P.HEADER_PASO / 2 - P.POGO_HEMBRA[0] / 2 - P.POGO_HOLGURA - P.POGO_BOCA
+    x = borde - 1.2 - lado / 2
+    return caja(x - lado / 2, x + lado / 2, b - lado / 2, b + lado / 2, c0, c1)
+
+
 # ---------------------------------------------------------------------------
 # Dock
 # ---------------------------------------------------------------------------
 
-def envolvente_puck(holgura: float = P.HOLGURA_ENCASTRE) -> Manifold:
-    """El puck más la holgura, abierto hacia adelante (por donde entra)."""
-    return marco().llevar(cilindro(R + holgura, 0, GRANDE, segmentos=2 * SEGMENTOS))
+def envolvente_puck(holgura: float = P.HOLGURA_ENCASTRE, abierta: bool = True) -> Manifold:
+    """El puck más la holgura, abierto hacia adelante. ``abierta``: además barrido
+    hacia arriba (+b), así arriba del diámetro horizontal las pinzas son paredes
+    rectas y el puck sale volcándolo o deslizándolo, no sólo tirando de frente."""
+    cil = cilindro(R + holgura, 0, GRANDE, segmentos=2 * SEGMENTOS)
+    if abierta:
+        cil = Manifold.batch_hull([cil, cil.translate([0, GRANDE, 0])])
+    return marco().llevar(cil)
 
 
 def _pinza(lado: int) -> Manifold:
@@ -214,9 +267,11 @@ def _placa_de_apoyo() -> list[Manifold]:
     out = []
     d, prof = P.IMAN_ALOJAMIENTO
     for a, b in P.IMANES:
-        out.append(m.llevar(cilindro(d / 2, -prof, 1, a, b)))
+        out.append(m.llevar(cilindro(d / 2, -(prof + P.IMAN_DOCK_HUNDIDO), 1, a, b)))
     bolsillos, cables = pogo_y_cables_dock()
     out += [m.llevar(s) for s in bolsillos] + [m.llevar(cables)]
+    out.append(m.llevar(marca_vbus(-P.MARCA_VBUS[1], 1)))
+    out.append(m.llevar(ranura_chaveta()))
     # Rebaje bajo la rejilla y canaleta hacia arriba: el parlante suena aunque el
     # domo esté apoyado.
     ax, by = P.PARLANTE_CENTRO
@@ -234,25 +289,33 @@ def _abajo() -> dict[str, Manifold]:
     t = P.BASE[2]
     fondo = P.BASE[1]
 
-    frente = P.PATA[1] + P.PARED_FRENTE
-    ancho_vl, alto_vl, pcb = P.VL53_PLACA
-    fondo_vl = pcb + P.VL53_COMPONENTES + 3.0          # 3 mm atrás para los cables soldados
-    vl53 = caja(-ancho_vl / 2 - 0.4, ancho_vl / 2 + 0.4, frente, frente + fondo_vl,
-                t - 0.1, t + 0.2 + alto_vl + 0.4)
-    zc = t + 0.2 + P.VL53_SENSOR_ALTURA
-    vx, vz = P.VENTANA_VL53
-    ventana = caja(-vx / 2, vx / 2, -1, frente + 0.1, zc - vz / 2, zc + vz / 2)
+    # VL53L0X: el módulo parado detrás de la pared del frente, inclinado
+    # VL53_INCLINACION hacia atrás (mira para arriba). El bolsillo es el módulo
+    # estirado hasta la cama: sin voladizos salvo el techo.
+    modulo = vl53_marco()
+    ancho_vl, alto_vl, _ = P.VL53_PLACA
+    caja_mod = esquinas(-ancho_vl / 2 - 0.4, ancho_vl / 2 + 0.4, 0, alto_vl + 0.4, 0, _vl53_fondo())
+    pts = caja_mod @ modulo[:, :3].T + modulo[:, 3]
+    sombra = pts.copy()
+    sombra[:, 2] = t - 0.1
+    vl53 = casco(np.vstack([pts, sombra]))
+    ventana = ventana_vl53()
 
     ancho_u, fondo_u, pcb_u = P.USBC_PLACA
-    y_usb1 = fondo - P.PARED_ATRAS
+    y_usb1 = usb_frente_y()
     y_usb0 = y_usb1 - fondo_u - 0.4
     usb = caja(-ancho_u / 2 - 0.4, ancho_u / 2 + 0.4, y_usb0, y_usb1, t - 0.1, t + pcb_u + P.USBC_BOCA[1] + 1.0)
-    zb = t + pcb_u + P.USBC_BOCA_ALTURA
+    zb = usb_boca_z()
     bx, bz = P.USBC_BOCA
     boca = caja(-bx / 2 - 0.4, bx / 2 + 0.4, y_usb1 - 0.5, fondo + 1, zb - bz / 2 - 0.4, zb + bz / 2 + 0.4)
+    # Rebaje para el sobremoldeado del cable: llega a USBC_SOBREMOLDEADO_HASTA del
+    # frente del receptáculo, así el enchufe entra entero.
+    sx, sz = P.USBC_SOBREMOLDEADO
+    sobre = caja(-sx / 2 - 0.4, sx / 2 + 0.4, y_usb1 + P.USBC_SOBREMOLDEADO_HASTA, fondo + 1,
+                 t - 0.1, zb + sz / 2 + 0.5)
 
     cx, cz = P.CANAL
-    canal = caja(-cx / 2, cx / 2, frente + fondo_vl - 0.5, y_usb0 + 0.5, t - 0.1, t + cz)
+    canal = caja(-cx / 2, cx / 2, vl53.bounding_box()[4] - 0.5, y_usb0 + 0.5, t - 0.1, t + cz)
 
     _, cables = pogo_y_cables_dock()
     pts = m.a_dock(esquinas(*_limites(cables)))
@@ -260,8 +323,58 @@ def _abajo() -> dict[str, Manifold]:
 
     lastre = lastre_cavidades()
     insertos = union([cilindro(P.INSERTO[0] / 2, t - 0.1, t + profundidad_inserto(), x, y) for x, y in P.BASE_TORNILLOS])
-    return {"vl53": vl53, "ventana": ventana, "usb": usb, "boca": boca,
+    return {"vl53": vl53, "ventana": ventana, "usb": usb, "boca": boca, "sobremoldeado": sobre,
             "canal": canal, "pozo": pozo, "lastre": lastre, "insertos": insertos}
+
+
+def _vl53_fondo() -> float:
+    """Lo que ocupa el módulo de adelante para atrás: componentes, PCB y 3 mm de cables."""
+    return P.VL53_COMPONENTES + P.VL53_PLACA[2] + 3.0
+
+
+def vl53_marco() -> np.ndarray:
+    """Matriz 3x4 del módulo VL53L0X en el dock. Ejes del módulo: x a lo ancho, s
+    hacia arriba sobre el PCB, q hacia atrás desde el frente de los componentes.
+    Su esquina de abajo y adelante está contra la pared del frente; la de abajo y
+    atrás, 0,2 arriba de la base."""
+    th = math.radians(P.VL53_INCLINACION)
+    arriba = np.array([0.0, math.sin(th), math.cos(th)])
+    atras = np.array([0.0, math.cos(th), -math.sin(th)])
+    frente = P.PATA[1] + P.PARED_FRENTE
+    origen = np.array([0.0, frente, P.BASE[2] + 0.2 + _vl53_fondo() * math.sin(th)])
+    return np.column_stack([[1.0, 0.0, 0.0], arriba, atras, origen])
+
+
+def vl53_sensor() -> tuple[np.ndarray, np.ndarray]:
+    """(posición, dirección en que mira) del sensor, en el dock."""
+    m = vl53_marco()
+    q = P.VL53_COMPONENTES - 1.0          # el chip (1 mm) sobre la cara del PCB
+    pos = m[:, 3] + P.VL53_SENSOR_ALTURA * m[:, 1] + q * m[:, 2]
+    return pos, -m[:, 2]
+
+
+def ventana_vl53() -> Manifold:
+    """Ventana cuadrada (un píxel) que se abre con el cono del sensor más 1,5°."""
+    pos, d = vl53_sensor()
+    m = vl53_marco()
+    ex, es = m[:, 0], m[:, 1]
+    largo = 20.0
+    abre = math.tan(math.radians(P.VL53_CONO / 2 + 1.5))
+    pts = []
+    for dist, lado in ((0.0, P.VENTANA_VL53), (largo, P.VENTANA_VL53 + 2 * largo * abre)):
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                pts.append(pos + dist * d + (sx * ex + sy * es) * lado / 2)
+    return casco(pts)
+
+
+def usb_frente_y() -> float:
+    """y del frente del receptáculo (y de la plaquita) del USB-C del dock."""
+    return P.BASE[1] - P.PARED_ATRAS
+
+
+def usb_boca_z() -> float:
+    return P.BASE[2] + P.USBC_PLACA[2] + P.USBC_BOCA_ALTURA
 
 
 def _limites(solido: Manifold):
@@ -303,7 +416,7 @@ def dock_cuerpo() -> Manifold:
     cuna = caja(-A_PINZA, A_PINZA, P.PATA[1], fondo, 0, m.origen[2])
     positivo = union([cuerpo, cuna, _pinza(1), _pinza(-1)])
 
-    alivio = envolvente_puck(P.HOLGURA_ENCASTRE + P.ALIVIO) ^ union(
+    alivio = envolvente_puck(P.HOLGURA_ENCASTRE + P.ALIVIO, abierta=False) ^ union(
         [caja(P.CUNA_ANCHO, A_PINZA, -GRANDE, GRANDE, -GRANDE, GRANDE),
          caja(-A_PINZA, -P.CUNA_ANCHO, -GRANDE, GRANDE, -GRANDE, GRANDE)])
     delante = m.caja(-GRANDE, GRANDE, -GRANDE, GRANDE, C_FRENTE, GRANDE)
@@ -325,6 +438,10 @@ def dock_base() -> Manifold:
     for x, y in P.BASE_TORNILLOS:
         base -= cilindro(P.AGUJERO_M2 / 2, -1, P.BASE[2] + 1, x, y)
         base -= cilindro(P.AVELLANADO_M2 / 2, -1, P.TORNILLO_CABEZA[1] + 0.1, x, y)
+    # Debajo del enchufe USB-C la base baja un poco: el sobremoldeado no la toca.
+    sx, _ = P.USBC_SOBREMOLDEADO
+    base -= caja(-sx / 2 - 0.4, sx / 2 + 0.4, usb_frente_y() + P.USBC_SOBREMOLDEADO_HASTA, P.BASE[1] + 1,
+                 P.BASE[2] - P.BASE_REBAJE_USB, P.BASE[2] + 1)
     return base
 
 
@@ -337,8 +454,14 @@ def prueba_anillo() -> Manifold:
     alto = 6.0
     anillo = cilindro(R_ENCASTRE + 2.0, 0, alto, segmentos=2 * SEGMENTOS) - \
         cilindro(R_ENCASTRE, -1, alto + 1, segmentos=2 * SEGMENTOS)
+    # La ranura de la chaveta (para probar también el domo), con el anillo más
+    # grueso alrededor.
+    ancho, asoma, juego = P.CHAVETA
+    r_ranura = R + asoma + juego
+    refuerzo = caja(-ancho / 2 - juego - 2.0, ancho / 2 + juego + 2.0, -(r_ranura + 2.0), -R_ENCASTRE, 0, alto)
+    ranura = caja(-ancho / 2 - juego, ancho / 2 + juego, -r_ranura, -R + 1.0, -1, alto + 1)
     # Una pestaña para sacarlo con la uña.
-    return anillo + caja(R_ENCASTRE + 1.0, R_ENCASTRE + 6.0, -3, 3, 0, 1.2)
+    return (anillo + refuerzo + caja(R_ENCASTRE + 1.0, R_ENCASTRE + 6.0, -3, 3, 0, 1.2)) - ranura
 
 
 @functools.cache
@@ -360,20 +483,30 @@ def prueba_postes() -> Manifold:
     return disco - union(huecos)
 
 
+def _trozo_del_dock(x0, x1, y0, y1, z0, z1) -> Manifold:
+    """Un trozo del cuerpo del dock tal como se imprime (parado), apoyado en z = 0.
+    Se queda con la pieza más grande (el corte puede dejar astillas sueltas)."""
+    trozo = (dock_cuerpo() ^ caja(x0, x1, y0, y1, z0, z1)).translate([0, 0, -z0])
+    return max(trozo.decompose(), key=lambda s: s.volume())
+
+
+PRUEBA_PINZAS = (-37.0, 37.0, -GRANDE, 52.0, 34.0, 50.0)
+PRUEBA_PLACA = (-17.0, 17.0, 16.0, 48.0, 14.0, 31.0)
+
+
 @functools.cache
-def prueba_cuna() -> Manifold:
-    """Rebanada del dock de c = DOMO_ALTO a c = DOMO_ALTO + 8 (la parte de la -B, con
-    el USB-C), llevada al marco del puck: se imprime acostada sobre la cara del corte."""
-    m = marco()
-    c0, c1 = P.DOMO_ALTO, P.DOMO_ALTO + 8.0
-    trozo = dock_cuerpo() ^ m.llevar(cilindro(R + 13.0, c0, c1, segmentos=2 * SEGMENTOS))
-    inversa = np.column_stack([np.vstack([m.u, m.v, m.w]), -np.vstack([m.u, m.v, m.w]) @ m.origen])
-    trozo = trozo.transform(inversa).translate([0, 0, -c0])
-    # Un marco abajo une la cuna con las dos pinzas.
-    aro = (cilindro(R + 13.0, 0, 2.0, segmentos=2 * SEGMENTOS) - cilindro(R + 6.0, -1, 3, segmentos=2 * SEGMENTOS)) \
-        ^ caja(-GRANDE, GRANDE, -GRANDE, 4.0, -1, 3)
-    # Se queda con la pieza grande (el corte deja astillas sueltas de la base).
-    return max((trozo + aro).decompose(), key=lambda s: s.volume())
+def prueba_pinzas() -> Manifold:
+    """Rebanada horizontal del dock a la altura del USB-C: las dos pinzas con sus
+    rebajes y la placa con los imanes de arriba, impresa parada como el dock (el
+    escalonado de las capas es el mismo que en la pieza de verdad)."""
+    return _trozo_del_dock(*PRUEBA_PINZAS)
+
+
+@functools.cache
+def prueba_placa() -> Manifold:
+    """El trozo del dock con la cuna y la ranura de la chaveta, los imanes de abajo,
+    los bolsillos de los pogos y la marca de VBUS, en la orientación del dock."""
+    return _trozo_del_dock(*PRUEBA_PLACA)
 
 
 @functools.cache
@@ -386,9 +519,14 @@ def prueba_imanes_pogo() -> Manifold:
         huecos.append(cilindro(d / 2, 6.0 - prof, 7, x, 20))
         for k in range(i + 1):    # 1, 2 y 3 marquitas: 4,0 / 4,2 / 4,4
             huecos.append(caja(x - 2.6 + k * 2.0, x - 1.6 + k * 2.0, 25.2, 27, 5.4, 7))
-    hol = P.POGO_HOLGURA
-    for (largo, ancho, alto), y in ((P.POGO_MACHO, 5.0), (P.POGO_HEMBRA, 12.5)):
-        huecos.append(caja(4, 4 + largo + 2 * hol, y - ancho / 2 - hol, y + ancho / 2 + hol, 6.0 - alto, 7))
+    hol, e = P.POGO_HOLGURA, P.POGO_BOCA
+    largo, ancho, alto = P.POGO_MACHO
+    huecos.append(caja(4, 4 + largo + 2 * hol, 5.0 - ancho / 2 - hol, 5.0 + ancho / 2 + hol, 6.0 - alto, 7))
+    # La hembra como en el domo: pasante, con el chaflán en la boca de la cama.
+    largo, ancho, _ = P.POGO_HEMBRA
+    x0, x1, y0, y1 = 4, 4 + largo + 2 * hol, 12.5 - ancho / 2 - hol, 12.5 + ancho / 2 + hol
+    huecos.append(caja(x0, x1, y0, y1, -1, 7))
+    huecos.append(casco(np.vstack([esquinas(x0 - e, x1 + e, y0 - e, y1 + e, -1, 0), esquinas(x0, x1, y0, y1, e, e)])))
     huecos.append(cilindro(P.INSERTO[0] / 2, 6.0 - P.INSERTO[1], 7, 34, 6))
     huecos.append(cilindro(P.AGUJERO_M2 / 2, -1, 7, 44, 6))
     huecos.append(cilindro(P.AVELLANADO_M2 / 2, 6.0 - P.TORNILLO_CABEZA[1] - 0.1, 7, 44, 6))
@@ -424,9 +562,16 @@ def carcasa_b() -> Manifold:
 
 @functools.cache
 def ojos_pantalla() -> Manifold:
-    """Los ojos de Clawdin dibujados en la pantalla (sólo para los renders)."""
+    """Los ojos de Clawdin en la pantalla (sólo para los renders), como los dibuja
+    el firmware: grilla de 24 x 24 sobre el área activa, ojos de 2 x 4 celdas
+    centrados en (8, 10) y (16, 10) (firmware/face/src/clawdin_face.cpp, eyes())."""
     c = P.PUCK_ESPESOR
-    return caja(-11, -5, -6, 8, c, c + 0.05) + caja(5, 11, -6, 8, c, c + 0.05)
+    cel = P.AREA_ACTIVA_DIAMETRO / 24
+    ojos = []
+    for gx in (8, 16):
+        a, b = (gx - 12) * cel, (12 - 10) * cel
+        ojos.append(caja(a - cel, a + cel, b - 2 * cel, b + 2 * cel, c, c + 0.05))
+    return union(ojos)
 
 
 def _c_parlante() -> tuple[float, float]:
@@ -453,19 +598,47 @@ def bateria(espesor: float = P.BATERIA[2]) -> Manifold:
     return caja(-ancho / 2, ancho / 2, -alto / 2, alto / 2, c0, c1).rotate([0, 0, P.BATERIA_GIRO]).translate([a, b, 0])
 
 
+def c_imanes() -> tuple[float, float]:
+    """c de la cara de afuera del imán del puck y del imán del dock (cada uno pegado
+    al fondo de su alojamiento)."""
+    puck = P.DOMO_FONDO - P.IMAN_ALOJAMIENTO[1]
+    dock = -(P.IMAN_ALOJAMIENTO[1] + P.IMAN_DOCK_HUNDIDO) + P.IMAN[1]
+    return puck, dock
+
+
 @functools.cache
 def imanes_puck() -> Manifold:
     d, alto = P.IMAN
-    prof = P.IMAN_ALOJAMIENTO[1]
-    return union([cilindro(d / 2, prof - alto, prof, a, b) for a, b in P.IMANES])
+    c0 = c_imanes()[0]
+    return union([cilindro(d / 2, c0, c0 + alto, a, b) for a, b in P.IMANES])
 
 
 @functools.cache
 def imanes_dock() -> Manifold:
     """En el marco del puck (lado del dock: c negativo)."""
     d, alto = P.IMAN
-    prof = P.IMAN_ALOJAMIENTO[1]
-    return union([cilindro(d / 2, -prof, -prof + alto, a, b) for a, b in P.IMANES])
+    c1 = c_imanes()[1]
+    return union([cilindro(d / 2, c1 - alto, c1, a, b) for a, b in P.IMANES])
+
+
+@functools.cache
+def fichas() -> Manifold:
+    """Lo que ocupan sobre la tapa de la -B las fichas MX1.25 enchufadas y la tira
+    de 8 pines con sus cables (marco del puck): la batería no los puede pisar."""
+    h = P.DOMO_ALTO
+    fa, fb = P.FICHA
+    out = [caja(a - fa / 2, a + fa / 2, b - fb / 2, b + fb / 2, h - P.FICHAS_ASOMAN, h)
+           for a, b in (P.CONECTOR_BAT, P.CONECTOR_SPK)]
+    medio = len(P.HEADER_PINES) * P.HEADER_PASO / 2 + 0.5
+    out.append(caja(-medio, medio, P.HEADER_B - 1.8, P.HEADER_B + 1.8, h - P.TIRA_ASOMA, h))
+    return union(out)
+
+
+@functools.cache
+def patitas() -> Manifold:
+    """Las patitas de goma, debajo de la base (z negativo, en el marco del dock)."""
+    d, alto = P.PATITA
+    return union([cilindro(d / 2, -alto, 0, x, y) for x, y in P.PATITAS])
 
 
 @functools.cache
@@ -491,19 +664,22 @@ IMPRIMIBLES = {
     # nombre: (función, cómo se imprime)
     "puck_domo": (domo, "cara trasera en la cama (la de los imanes)"),
     "dock_cuerpo": (dock_cuerpo_para_imprimir, "parado, con lo de abajo (lastre, canal) en la cama"),
-    "dock_base": (dock_base, "acostada; los avellanados para abajo"),
+    "dock_base": (dock_base, "acostada; los alojamientos de las cabezas para abajo"),
     "prueba_anillo": (prueba_anillo, "acostado"),
     "prueba_postes": (prueba_postes, "acostado"),
-    "prueba_cuna": (prueba_cuna, "cara del corte en la cama"),
-    "prueba_imanes_pogo": (prueba_imanes_pogo, "acostada, alojamientos para arriba"),
+    "prueba_pinzas": (prueba_pinzas, "parada como el dock, cara del corte de abajo en la cama"),
+    "prueba_placa": (prueba_placa, "parada como el dock, cara del corte de abajo en la cama"),
+    "prueba_imanes_pogo": (prueba_imanes_pogo, "acostada, alojamientos para arriba (como en el domo)"),
 }
+PRUEBAS = [n for n in IMPRIMIBLES if n.startswith("prueba_")]
+FINALES = [n for n in IMPRIMIBLES if n not in PRUEBAS]
 
 
 def conjunto() -> dict[str, tuple[Manifold, tuple[int, int, int], str]]:
     """El puck armado y apoyado en el dock, en coordenadas del dock.
 
     nombre -> (sólido, color, material). Material: "pla", "puck" (carcasa y placa),
-    "bateria", "parlante", "iman", "pogo".
+    "bateria", "parlante", "iman", "pogo", "goma".
     """
     m = marco()
     return {
@@ -517,4 +693,5 @@ def conjunto() -> dict[str, tuple[Manifold, tuple[int, int, int], str]]:
         "imanes_dock": (m.llevar(imanes_dock()), (0xB8, 0xB8, 0xC0), "iman"),
         "pogos_hembra": (m.llevar(pogos_hembra()), (0xC9, 0xA2, 0x27), "pogo"),
         "pogos_macho": (m.llevar(pogos_macho()), (0xC9, 0xA2, 0x27), "pogo"),
+        "patitas": (patitas(), (0x33, 0x33, 0x33), "goma"),
     }
