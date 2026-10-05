@@ -41,6 +41,7 @@ El detalle de cada flujo está en [docs/arquitectura.md](docs/arquitectura.md).
 | Carpeta | Qué hay |
 |---|---|
 | `design/mockup/` | El mockup de la cara (`clawd_face_v2.widget.html`, fuente de verdad de los gestos) e `index.html` para abrir en el navegador. |
+| `design/3d/` | Piezas impresas en 3D hechas por código: el domo trasero del puck, el dock-cangrejo y piezas de prueba (STL, 3MF, renders, armado y cableado). Ver su [README](design/3d/README.md). |
 | `design/voz/` | `generar_muestras.py` (el script con el que se eligió la voz), `muestras/` (las originales) y `muestras_preset/` (los 10 presets del proveedor; son las que se escuchan en el Studio). |
 | `firmware/face/` | Motor de caras en C++17 portable, sin memoria dinámica. Ver su [README](firmware/face/README.md). |
 | `firmware/clawdin/` | Integración con [xiaozhi-esp32](https://github.com/78/xiaozhi-esp32): director de gestos, dibujo, placa `clawdin-amoled-1.75`, instalador. Ver su [README](firmware/clawdin/README.md). |
@@ -206,7 +207,7 @@ Lo que falta para cerrar v1:
 
 ## Tests
 
-`tools/run_tests.ps1` (o `.sh`) corre todas las suites y deja los logs en `build/test-logs/`. En GitHub, `.github/workflows/tests.yml` corre las mismas en Linux en cada push a `main` y en cada pull request, y además valida `docker-compose.yml` y el `Caddyfile` con Docker.
+`tools/run_tests.ps1` (o `.sh`) corre las suites de la tabla y deja los logs en `build/test-logs/`. En GitHub, `.github/workflows/tests.yml` corre las mismas en Linux en cada push a `main` y en cada pull request, y además valida `docker-compose.yml` y el `Caddyfile` con Docker.
 
 | Suite | Qué prueba |
 |---|---|
@@ -218,6 +219,7 @@ Lo que falta para cerrar v1:
 | `fw-install` | El instalador del firmware en una copia de xiaozhi-esp32 y su `scripts/build.py` |
 | `studio` | La página del Studio en Node: cliente de la API, vistas, consola serie con un puerto falso, instalador con un esptool falso, zip, MD5, imágenes de ESP-IDF |
 | `relay` | `tools/relay/tests`: el hook de Claude Code contra un broker MQTT falso y un Clawdin de mentira, el cliente MQTT, el protocolo firmado y el instalador ([docs/relay.md](docs/relay.md)) |
+| `cad` | `design/3d/tests`: las piezas impresas (mallas cerradas, cama, holguras, paredes, voladizos, estabilidad, STL en sync); usa `design/3d/.venv` si existe |
 | `ci` | `tools/ci/tests`: armado de xiaozhi con Clawdin, compilación con un ESP-IDF de mentira, versión y paquete, de la CI al OTA pasando por el Studio, workflows, y lo que se subiría a git |
 | `ble` | La capa BLE con Claude Desktop (`docs/ble.md`): `buddy_sim.py` contra el núcleo del firmware, UUIDs, config de las placas y lugar en la partición |
 

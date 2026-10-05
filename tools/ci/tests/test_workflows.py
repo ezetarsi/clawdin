@@ -225,8 +225,9 @@ def test_run_tests_covers_the_studio_and_the_ci():
     """tools/run_tests.py (lo que corre tests.yml) incluye el Studio y estos mismos tests."""
     module = _run_tests_module()
     suites = {suite.name: suite for suite in module.suites("python", "node")}
-    assert list(suites) == ["server", "mockup", "face", "fw-host", "fw-esp", "fw-install", "studio", "ci", "relay", "ble"]
+    assert list(suites) == ["server", "mockup", "face", "fw-host", "fw-esp", "fw-install", "studio", "ci", "relay", "ble", "cad"]
     studio, ci = suites["studio"], suites["ci"]
+    assert "design/3d/tests" in suites["cad"].command and suites["cad"].cwd == REPO
     assert studio.command[:2] == ["node", "--test"] and "studio/test/*.test.mjs" in studio.command
     assert studio.cwd == REPO and studio.min_node >= (22, 2)
     assert list((REPO / "studio" / "test").glob("*.test.mjs")), "no hay tests del Studio"

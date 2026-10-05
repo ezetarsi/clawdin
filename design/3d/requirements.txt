@@ -1,0 +1,8 @@
+# Paquetes del CAD de Clawdin (design/3d). Van en su propio venv:
+#   python -m venv design/3d/.venv
+#   design/3d/.venv/Scripts/python -m pip install -r design/3d/requirements.txt
+# Probado con Python 3.12 en Windows.
+manifold3d==3.5.4
+numpy==2.5.3
+pillow==12.3.0
+pytest==9.1.1

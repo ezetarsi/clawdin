@@ -17,9 +17,11 @@ Suites (en este orden):
     ci            pytest de tools/ci/tests (overlay, build con ESP-IDF falso, versión y paquete, workflows, repo)
     relay         pytest de tools/relay/tests (hooks de Claude Code, MQTT contra un broker falso, protocolo)
     ble           pytest de tools/ble/tests (simulador de Claude Desktop contra el núcleo BLE, config de las placas)
+    cad           pytest de design/3d/tests (piezas impresas: mallas, holguras, paredes, estabilidad)
 
 Necesita el venv del repo (pytest, numpy, pedalboard, anthropic, aiohttp,
-ziglang...) y Node 22.2 o más nuevo. La salida de cada suite queda en
+ziglang...) y Node 22.2 o más nuevo. La suite cad usa design/3d/.venv si existe
+(manifold3d); si no, corre con el venv del repo y saltea lo que necesita el CAD. La salida de cada suite queda en
 build/test-logs/<suite>.log. Devuelve 0 sólo si todas las suites pasan; una suite
 que no se pudo correr (por ejemplo, falta Node) cuenta como fallida.
 """
@@ -65,6 +67,7 @@ class Result:
 
 def suites(python: str, node: str | None) -> list[Suite]:
     node_cmd = node or "node"
+    cad_python = find_cad_python(python)
     return [
         Suite(
             "server",
@@ -153,6 +156,14 @@ def suites(python: str, node: str | None) -> list[Suite]:
             r"\d+ (passed|failed).*",
             [REPO / "tools" / "ble" / "tests"],
         ),
+        Suite(
+            "cad",
+            "Piezas impresas: mallas cerradas, cama, holguras, paredes, estabilidad, STL en sync",
+            [cad_python, "-m", "pytest", "design/3d/tests", "-q", "-rs", "-p", "no:cacheprovider"],
+            REPO,
+            r"\d+ (passed|failed|skipped).*",
+            [REPO / "design" / "3d" / "tests"],
+        ),
     ]
 
 
@@ -171,6 +182,15 @@ def find_python() -> str:
         if candidate.is_file():
             return str(candidate)
     return sys.executable
+
+
+def find_cad_python(default: str) -> str:
+    """design/3d/.venv (manifold3d) si existe; si no, el del repo."""
+    base = REPO / "design" / "3d" / ".venv"
+    for candidate in (base / "Scripts" / "python.exe", base / "bin" / "python"):
+        if candidate.is_file():
+            return str(candidate)
+    return default
 
 
 def summarize(suite: Suite, output: str) -> str:
