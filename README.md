@@ -13,7 +13,7 @@ Clawdin es Clawd, el cangrejito naranja pixelado de Claude Code, hecho mascota d
       ▲     ▲ USB, la primera vez                        ▲ https://<dominio>/
       │     └────────────────────────────────────────────┘
       │          Chrome o Edge, con el firmware que compila GitHub Actions
-      │ BLE "Claude Clawdin" (pendiente)
+      │ BLE "Claude Clawdin"
    Claude Desktop (Claude Code): estado, permisos, tokens
 ```
 
@@ -21,7 +21,7 @@ El detalle de cada flujo está en [docs/arquitectura.md](docs/arquitectura.md).
 
 ## Estado
 
-**Todo lo de este repo pasa sus tests en la PC; nada corrió todavía en la placa, en un VPS ni en GitHub Actions.** No hay ESP-IDF instalado en esta máquina, ni Docker, ni claves de API, ni placa. La capa BLE que conecta Clawdin con Claude Desktop todavía no existe: el firmware tiene los ganchos listos para cuando esté.
+**Todo lo de este repo pasa sus tests en la PC; nada corrió todavía en la placa, en un VPS ni en GitHub Actions.** No hay ESP-IDF instalado en esta máquina, ni Docker, ni claves de API, ni placa. La capa BLE con Claude Desktop está probada en la PC con un simulador; falta la placa.
 
 | Pieza | Estado |
 |---|---|
@@ -34,7 +34,7 @@ El detalle de cada flujo está en [docs/arquitectura.md](docs/arquitectura.md).
 | Respuestas sin LLM (hora, fecha, volumen, brillo, clima, chau, callate, pomodoro) | Probadas con 145 frases. |
 | Reconocimiento de voz (Whisper en Groq u OpenAI) | Probado contra un servidor HTTP local; falta con clave. |
 | Deploy (Docker Compose + Caddy) | Validado por tests (servicios, volúmenes, rutas de Caddy, imagen, variables); la CI valida la sintaxis con `docker compose config` y `caddy validate`. No se ejecutó. |
-| BLE con Claude Desktop | No empezado. |
+| BLE con Claude Desktop | Protocolo, seguridad y flujo de permisos probados en la PC (con el director de verdad y un simulador de Claude Desktop); falta la placa. [docs/ble.md](docs/ble.md) |
 
 ## Mapa de carpetas
 
@@ -56,7 +56,8 @@ El detalle de cada flujo está en [docs/arquitectura.md](docs/arquitectura.md).
 | `deploy/` | Docker Compose (server de voz, Studio, Caddy), `Caddyfile`, `.env.example` y la guía del VPS. [README](deploy/README.md) |
 | `.github/workflows/` | `firmware.yml` (compila el firmware y publica las versiones) y `tests.yml` (todos los tests en Linux). |
 | `tools/ci/` | Los scripts de la compilación en GitHub Actions y sus tests. [README](tools/ci/README.md) |
-| `docs/` | [Arquitectura y flujos de datos](docs/arquitectura.md). |
+| `docs/` | [Arquitectura y flujos de datos](docs/arquitectura.md) y [BLE con Claude Desktop](docs/ble.md). |
+| `tools/ble/` | `buddy_sim.py`: hace de Claude Desktop por BLE para probar la placa. |
 | `tools/` | `run_tests.ps1`, `run_tests.sh` y `run_tests.py`: todos los tests de una. |
 | `third_party/` | Clones de referencia, **sólo lectura**: xiaozhi-esp32 (`0d576d3`) y xiaozhi-esp32-server (`v0.9.7`). No están en git; la CI los baja con `tools/ci/fetch_upstream.sh`. |
 | `build/` | Salidas de compilación y logs de tests. Se puede borrar. |
@@ -154,7 +155,7 @@ Otras cosas para probar sin la placa:
 3. **Un VPS y un dominio.** Linux con Docker, 2 GB de RAM y 20 GB de disco como punto de partida, y un subdominio apuntando a su IP. Después seguí [deploy/README.md](deploy/README.md): copiar `.env.example`, completar (incluido `STUDIO_TOKEN`: `openssl rand -hex 32`), `docker compose up -d --build`.
 4. **La variable `CLAWDIN_OTA_URL` y el secret `CLAWDIN_SIGNING_KEY` en GitHub** (ver "Firmware: dónde están los builds"; guardá una copia de la clave fuera de GitHub) y un primer build: un tag `v0.1.0` o *Run workflow*. Revisá la primera corrida: es la primera vez que el firmware se compila con ESP-IDF de verdad, y la primera vez firmado.
 5. **Instalar por USB desde el Studio** y cerrar el servidor a tu Clawdin con su MAC (ver "La primera instalación").
-6. **Modo desarrollador de Claude Desktop.** Lo va a necesitar la conexión BLE con Clawdin (nombre "Claude Clawdin"). En las versiones actuales está en el menú Help → Troubleshooting → Enable Developer Mode (a verificar en tu versión).
+6. **Modo desarrollador de Claude Desktop** y emparejar Clawdin: Help → Troubleshooting → Enable Developer Mode, después Developer → Open Hardware Buddy… → Connect → "Claude Clawdin" y escribí la clave que muestra la pantalla. Ver [docs/ble.md](docs/ble.md).
 7. **Elegir la voz** en la sección *Voz* del Studio. La de fábrica es `timido_tomas` (F, el tímido); si querés algo más inocente para un cangrejito, probá G (`chiquitin_tomas`), H (`pompita_elena`) e I (`juguete_valentina_uy`). Si ninguna te convence, se pueden armar más: cada preset es un puñado de números en `server/clawdin/tts/robot_voice.py`.
 
 Ninguna clave va en el repo: todas se leen del entorno (`deploy/.env`, que está en `.gitignore`). Un test (`tools/ci/tests/test_repo.py`) revisa que nada de lo que se subiría a git tenga claves, binarios generados o archivos de más de 5 MB.
@@ -182,7 +183,7 @@ Lo que falta para cerrar v1:
 
 - La primera compilación en GitHub Actions y probar en la placa (panel, táctil, IMU, AXP2101, rendimiento con el audio).
 - Desplegar el servidor y el Studio y probarlos con claves reales (latencia de punta a punta, voz real, persona de Claude, grabar por USB, un OTA completo).
-- La capa BLE "Claude Clawdin" con Claude Desktop: estado de las sesiones, permisos, tokens y fallas de comandos. Del lado del firmware los ganchos ya existen (`ClawdinFaceDisplay::OnBuddy*` y `clawdin_on_approval_decision`).
+- Probar con la placa la capa BLE "Claude Clawdin" con Claude Desktop (la lista está en [docs/ble.md](docs/ble.md#probar-con-la-placa)).
 - Elegir la voz definitiva (ahora se cambia desde el Studio).
 
 ### v2: más cosas que hacer con él

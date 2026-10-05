@@ -17,6 +17,9 @@ xiaozhi sigue haciendo todo lo de voz (micrófono, wake word, WebSocket con el s
 | `display/face_bridge.*` | Aplica las órdenes del director al `FaceEngine` (alternativas, cortes, `after`) | No |
 | `display/clawdin_face_display.*` | El `Display` de xiaozhi: tarea de dibujo, táctil, brillo, sensores, persistencia | Sí |
 | `drivers/qmi8658.*` | Lectura mínima del acelerómetro QMI8658 | Sí |
+| `ble/json_lite.*`, `ble/line_assembler.*`, `ble/buddy_protocol.*` | El protocolo "Hardware Buddy" de Claude Desktop (`BuddyLink`): JSON, líneas, fotos, permisos, acks | No |
+| `ble/pairing_overlay.*` | El cartel con la clave de emparejamiento | No |
+| `ble/buddy_ble.*` | La capa BLE con NimBLE (servicio Nordic UART, seguridad, tareas, NVS) | Sí |
 | `boards/clawdin-amoled-1.75/` | La placa de xiaozhi para Clawdin (`config.h`, `config.json`, el `.cc`) | Sí |
 | `cmake/clawdin.cmake` | Agrega las fuentes de Clawdin y del motor de caras a `main` | Sí |
 | `cmake/Kconfig.clawdin` | Las líneas que hay que sumar a `main/Kconfig.projbuild` | Sí |
@@ -125,7 +128,7 @@ Copia las carpetas (las dos placas, cada una en la suya), agrega las placas a `m
 ### A mano
 
 1. Copiar:
-   - `firmware/clawdin/` (director, render, display, drivers, cmake) a `main/clawdin/`
+   - `firmware/clawdin/` (director, render, display, drivers, ble, cmake) a `main/clawdin/`
    - `firmware/face/include` y `firmware/face/src` a `main/clawdin_face/`
    - `firmware/clawdin/boards/clawdin-amoled-1.75/` a `main/boards/clawdin-amoled-1.75/`
    - lo mismo a `main/boards/clawdin-amoled-1.75c/`, y encima los archivos de `firmware/clawdin/boards/clawdin-amoled-1.75c/` (su `config.json`, con `"type": "clawdin-amoled-1.75c"`). Cada placa necesita su carpeta: xiaozhi saca el `BOARD_TYPE` que reporta el aparato del `config.json` de esa carpeta, y el OTA de xiaozhi-server busca las actualizaciones por ese modelo. Con una sola carpeta, las dos placas recibirían el firmware de la otra.
@@ -168,7 +171,7 @@ idf.py -p COM5 flash monitor
 
 ## Conectar la capa BLE de Claude Desktop
 
-La parte BLE (nombre "Claude Clawdin", emparejamiento con Claude Desktop) no está en esta carpeta. Cuando exista, se engancha así, desde cualquier tarea:
+La capa BLE está en `ble/` y la prende la placa (`StartBuddyBle`, con `CLAWDIN_BUDDY_BLE` en `config.h`); cómo emparejar, la seguridad y los límites están en [docs/ble.md](../../docs/ble.md). Se engancha con el display así (sirve también para otra fuente de eventos), desde cualquier tarea:
 
 ```cpp
 #include "clawdin_face_display.h"
@@ -199,7 +202,7 @@ extern "C" void clawdin_on_approval_decision(const char* prompt_id, const char* 
 }
 ```
 
-Si no se redefine, solo se escribe en el log. Todos los métodos son seguros entre tareas (usan el mutex del display). La herramienta del permiso elige el ícono de `esperando`: `Bash`/shell → consola, `Edit`/`Write` → edición, `WebFetch`/`WebSearch` → web.
+`ble/buddy_ble.cc` la redefine; sin NimBLE queda la de la placa, que sólo escribe en el log. Todos los métodos son seguros entre tareas (usan el mutex del display). La herramienta del permiso elige el ícono de `esperando`: `Bash`/shell → consola, `Edit`/`Write` → edición, `WebFetch`/`WebSearch` → web.
 
 ## Herramientas MCP nuevas
 
@@ -213,7 +216,7 @@ Se conserva `self.system.reconfigure_wifi`. El brillo sigue usando `self.screen.
 
 ## Ajustes
 
-- `boards/clawdin-amoled-1.75/config.h`: `CLAWDIN_DISPLAY_FPS` (30; como mucho un cuadro por tick de FreeRTOS, o sea 100 con la configuración de xiaozhi) y `CLAWDIN_IMU_SCREEN_UP_SIGN` (1; si `siesta` salta con la pantalla hacia arriba, poné -1).
+- `boards/clawdin-amoled-1.75/config.h`: `CLAWDIN_DISPLAY_FPS` (30; como mucho un cuadro por tick de FreeRTOS, o sea 100 con la configuración de xiaozhi) `CLAWDIN_IMU_SCREEN_UP_SIGN` (1; si `siesta` salta con la pantalla hacia arriba, poné -1) y `CLAWDIN_BUDDY_BLE` (1; en 0 no prende el BLE con Claude Desktop, ver [docs/ble.md](../../docs/ble.md#configuración)).
 - `display/clawdin_face_display.h`, `ClawdinDisplayConfig`: `orbit_step_ms` (3 minutos; 0 apaga el corrimiento contra marcas).
 - `director/gesture_director.h`, `DirectorConfig`: todos los tiempos y umbrales (guarda de 600 ms, 30 s de espera, radio 9, 180°, 50.000 tokens por nivel, 2 festejos por día, noche 23 a 8, brillo del dock quieto 30 % a los 10 minutos, etc.).
 - Lo que se guarda en NVS (espacio `clawdin`): tokens acumulados, último total informado, tokens de hoy, festejos de hoy, si ya nació y el modo. Se escribe al subir de nivel, al festejar y cada 5 minutos si hay tokens nuevos.
@@ -230,8 +233,8 @@ Desde `D:\clawdin`:
 
 | Script | Qué verifica | Resultado |
 |---|---|---|
-| `run_host_tests.py` | 92 pruebas y 565 verificaciones con zig c++ (C++17): director (prioridades, aprobación, guarda de 600 ms desde que el permiso se ve, 30 s, destructivos, comandos largos, BOOT, festejos, niveles, noche, bolsillo, dock y su brillo, pomodoro, horas que llegan desordenadas desde otras tareas, desborde del reloj de 32 bits), detector de comandos destructivos (74 casos positivos y 34 negativos), clasificador de movimiento, compositor contra un rasterizador de referencia, carteles sin memoria dinámica (contador de `operator new`) e iguales a la versión anterior, corrimiento contra marcas, y la integración con el motor de caras real (los 40 gestos por el compositor, el puente, que cada gesto nuevo tenga alternativa y un escenario completo permiso → aprobación → trabajo). | Pasa todo |
-| `check_esp_sources.py` | Compila (gnu++23, sin excepciones ni RTTI, `-Wall -Wextra`) el display, el driver, la placa y lo portable contra los headers reales de xiaozhi (`display.h`, `settings.h`, `backlight.h`, `axp2101.h`, `mcp_server.h`, `device_state.h`) y stubs de ESP-IDF, con y sin LVGL. | Compila sin advertencias |
+| `run_host_tests.py` | 132 pruebas y 3000 verificaciones con zig c++ (C++17): director (prioridades, aprobación, guarda de 600 ms desde que el permiso se ve, 30 s, destructivos, comandos largos, BOOT, festejos, niveles, noche, bolsillo, dock y su brillo, pomodoro, horas que llegan desordenadas desde otras tareas, desborde del reloj de 32 bits), detector de comandos destructivos (74 casos positivos y 34 negativos), clasificador de movimiento, compositor contra un rasterizador de referencia, carteles sin memoria dinámica (contador de `operator new`) e iguales a la versión anterior, corrimiento contra marcas, y la integración con el motor de caras real (los 40 gestos por el compositor, el puente, que cada gesto nuevo tenga alternativa y un escenario completo permiso → aprobación → trabajo), y la capa BLE sin radio: JSON (válidos, malformados, anidamiento, enteros, escapes, UTF-8), armado de líneas (pedazos, líneas gigantes, pedazos viejos), la cola de bytes, el cartel de la clave píxel por píxel, el protocolo de Claude Desktop (fotos, ids, decisiones, acks, folder push, hora, 30 s de silencio, bytes al azar) y el permiso de punta a punta con el director (destructivos nunca aprobados). | Pasa todo |
+| `check_esp_sources.py` | Compila (gnu++23, sin excepciones ni RTTI, `-Wall -Wextra`) el display, el driver, la placa y lo portable contra los headers reales de xiaozhi (`display.h`, `settings.h`, `backlight.h`, `axp2101.h`, `mcp_server.h`, `device_state.h`) y stubs de ESP-IDF y de NimBLE (copiados de los headers de ESP-IDF 6.1), con y sin LVGL, y la capa BLE y la placa también sin Bluetooth. | Compila sin advertencias |
 | `check_install.py` | Corre el instalador dos veces sobre una copia y le pide al `scripts/build.py` de xiaozhi que liste las variantes y resuelva `CONFIG_BOARD_TYPE_*` de las dos variantes de Clawdin, y que confirme que `USE_DEVICE_AEC` las acepta. | Pasa |
 
 Las salidas quedan en `D:\clawdin\build\clawdin-firmware`.
@@ -246,7 +249,7 @@ Nada de esto corrió en el ESP32-S3 ni se compiló con ESP-IDF (no está instala
 - **Táctil.** La orientación (se copiaron `mirror_x` y `mirror_y` de la placa original), la sensibilidad del giro por el anillo y el filtro de dos lecturas vacías antes de soltar.
 - **IMU.** La dirección (se prueban 0x6B y 0x6A), la configuración de registros del QMI8658 escrita de memoria del datasheet, el signo del eje Z y los umbrales del clasificador, que solo se probaron con señales sintéticas.
 - **AXP2101.** Que el bit 5 del registro 0x00 sea "VBUS presente" en esta placa. Las lecturas del PMIC (VBUS cada 250 ms, batería cada 5 s) no reinician el aparato si el bus I2C falla: se saltean y queda el último valor.
-- **NVS**, la capa BLE (no existe todavía) y el flujo completo con Claude Desktop.
+- **NVS** y la capa BLE con Claude Desktop (ver "Probar con la placa" en [docs/ble.md](../../docs/ble.md#probar-con-la-placa)).
 - **Sonidos.** El director expone `SoundsAllowed()` (falso en modo oficina y de noche), pero nada lo consulta todavía: los sonidos propios de xiaozhi (activación, errores, aviso al escuchar) no se silencian desde acá, porque salen de `Application` y no del display. Clawdin no agrega sonidos.
 - **Gestos que el motor todavía no tiene:** `fallo` (se usa `ups`), `en_la_compu` (se usa `no_entendi`) y `subir_nivel_compacto` (se usa `te_vi`).
 - **Carteles.** La fuente solo tiene mayúsculas y ASCII; los acentos se pierden y el resto de los caracteres sale como `?`. Falta ver si el texto de configuración de WiFi se lee bien en la pantalla redonda.

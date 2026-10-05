@@ -65,5 +65,9 @@
 // Sign of the QMI8658 Z axis when the screen faces up. Check it on the real
 // board: if 'siesta' triggers with the screen up, change it to -1.
 #define CLAWDIN_IMU_SCREEN_UP_SIGN 1
+// BLE link with Claude Desktop ("Claude Clawdin", docs/ble.md). 0 skips it at
+// boot; to also get its RAM and flash back, drop the CONFIG_BT_* lines from
+// config.json.
+#define CLAWDIN_BUDDY_BLE 1
 
 #endif // _BOARD_CONFIG_H_

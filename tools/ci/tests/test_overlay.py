@@ -41,6 +41,7 @@ COPIED = {
     "firmware/clawdin/render": "main/clawdin/render",
     "firmware/clawdin/display": "main/clawdin/display",
     "firmware/clawdin/drivers": "main/clawdin/drivers",
+    "firmware/clawdin/ble": "main/clawdin/ble",
     "firmware/clawdin/cmake": "main/clawdin/cmake",
     "firmware/face/include": "main/clawdin_face/include",
     "firmware/face/src": "main/clawdin_face/src",
