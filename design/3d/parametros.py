@@ -222,6 +222,82 @@ PATITA = (8.0, 2.0)
 PATITA_MU = 0.6                  # roce goma - mesa
 FUERZA_SACAR_MAX = 3.0           # N: sacar el puck sosteniendo el dock, sin tirones
 
+# ---------------------------------------------------------------------------
+# Estética del dock: cómo se ve Clawd de frente
+# ---------------------------------------------------------------------------
+# "actual" es el dock de hoy (el bloque con las pinzas en V). A, B y C son las
+# variantes para elegir mirando png/variantes.png: cambiá ESTILO y corré
+# generar.py. Lo mecánico (cuna, holguras, placa con imanes y pogos, sensor,
+# USB-C, lastre, base) es igual en todas; sólo cambia el volumen de afuera.
+ESTILO = "actual"
+ESTILOS = ("actual", "A", "B", "C")
+# Cada variante es un dibujo de píxeles en el plano de la pantalla, o sea como
+# lo ves vos (de frente, desde 30° arriba), con la pantalla en el medio:
+#   '#' cuerpo: baja hasta la base y llega hasta el fondo
+#   'P' pinza o brazo: "pinza_hondo" píxeles de hondo detrás del frente. Si no
+#       tiene nada abajo, se apoya con un chaflán a 45° en su vecino de fila
+#       (sin soportes); sin vecino, es un error del dibujo
+#   'l' pata: como el cuerpo, pero llega hasta el borde de adelante de la base
+#   'h' hueco: abajo del cuerpo, la pared retrocede un píxel (sombra); no puede
+#       tocar el sensor ni los insertos de adelante (piezas.huecos lo verifica)
+#   '.' nada
+# "pixel" es el lado de un píxel en mm y "nombre", cómo se llama en los renders.
+# Las columnas se centran en x = 0. La última fila con cuerpo termina donde el
+# frente (C_FRENTE) baja hasta la pared del sensor (y = PATA[1]), salvo que el
+# estilo diga "arriba" (b del borde de arriba de la fila 0); "espalda_b" baja el
+# bloque de atrás hasta ese b (si no, queda como hoy). Lo que dibuje el medio lo
+# tapa la pantalla: la cuna, las pinzas por dentro y la placa las cava el código,
+# igual que en el dock de hoy.
+CLAWD_ESTILOS = {
+    # A: fiel al sprite CLAWD de studio/js/pixel.js (16 x 10). El cuerpo rodea la
+    # pantalla, los bracitos-pinza salen a media altura y las cuatro patitas
+    # quedan adelante, con el sensor en el hueco entre los dos pares.
+    "A": {"nombre": "fiel al sprite", "pixel": 7.3, "pinza_hondo": 2, "dibujo": (
+        "..############..",
+        "..############..",
+        "..############..",
+        "..############..",
+        "PP############PP",
+        "PP############PP",
+        "..############..",
+        "..############..",
+        "..hlhl....lhlh..",
+        "..hlhl....lhlh..",
+    )},
+    # B: la pantalla es la cara y el cuerpo apenas la enmarca (el ancho de hoy);
+    # los brazos suben por los costados y las pinzas, abiertas, saludan arriba.
+    "B": {"nombre": "saluda", "pixel": 5.5, "pinza_hondo": 2, "dibujo": (
+        "P.P..............P.P",
+        "PPP..............PPP",
+        ".P..############..P.",
+        ".P..############..P.",
+        ".P..############..P.",
+        ".P..############..P.",
+        ".P..############..P.",
+        ".P..############..P.",
+        ".PPP############PPP.",
+        "....############....",
+        "....############....",
+        "....############....",
+        "....############....",
+        "....hl.l....l.lh....",
+        "....hl.l....l.lh....",
+    )},
+    # C: asomado. El cuerpo ancho del sprite, pero más bajo: la cara asoma por
+    # arriba. El bloque de atrás también baja (lo justo para tapar el lastre).
+    "C": {"nombre": "asomado", "pixel": 7.3, "pinza_hondo": 2, "arriba": 16.1, "espalda_b": 16.0,
+          "dibujo": (
+        "..############..",
+        "..############..",
+        "PP############PP",
+        "PP############PP",
+        "..############..",
+        "..############..",
+        "..hlhl....lhlh..",
+        "..hlhl....lhlh..",
+    )},
+}
+
 # Masas para el centro de masa (gramos).
 MASA_CARCASA_PLACA = 38.0        # -B con la placa y el vidrio
 MASA_BATERIA = 9.5
@@ -355,6 +431,9 @@ FUENTES: dict[str, tuple[str, str]] = {
     "PATITA": ("MEDIR", "patitas de goma autoadhesivas Ø8 x 2 (tipo Bumpon)"),
     "PATITA_MU": ("MEDIR", "goma sobre madera o melamina: 0,6-0,9"),
     "FUERZA_SACAR_MAX": ("diseño", "un tirón suave con dos dedos"),
+    "ESTILO": ("diseño", "el dock de hoy hasta que se elija una variante"),
+    "ESTILOS": ("diseño", "el de hoy y las tres variantes de png/variantes.png"),
+    "CLAWD_ESTILOS": ("diseño", "sprite CLAWD de studio/js/pixel.js, adaptado a la pantalla redonda"),
     "MASA_CARCASA_PLACA": ("MEDIR", "pesar la -B con la placa"),
     "MASA_BATERIA": ("MEDIR", "503030 típica"),
     "MASA_PARLANTE": ("MEDIR", ""),

@@ -81,6 +81,15 @@ def prisma_xz(poligono: list[tuple[float, float]], y0: float, y1: float) -> Mani
     return solido.transform(giro)
 
 
+def prisma_yz(poligono: list[tuple[float, float]], x0: float, x1: float) -> Manifold:
+    """Extruye un polígono del plano y-z a lo largo de x, de x0 a x1."""
+    # extrude va en z con el dibujo en (x, y): (x, y, z) -> (z + x0, x, y) es una
+    # rotación, así que las caras quedan bien orientadas.
+    solido = Manifold.extrude(CrossSection([_antihorario(poligono)]), x1 - x0)
+    giro = np.array([[0, 0, 1, x0], [1, 0, 0, 0], [0, 1, 0, 0]], float)
+    return solido.transform(giro)
+
+
 def casco(puntos) -> Manifold:
     return Manifold.hull_points(np.asarray(puntos, float))
 

@@ -15,11 +15,13 @@ Referencias (no se imprimen; sirven para el conjunto, los renders y los tests):
     pogos_hembra(), pogos_macho(), fichas(), patitas(), ojos_pantalla()
 
 Todo se calcula una vez (``functools.cache``): las funciones devuelven siempre el
-mismo sólido.
+mismo sólido. Las del dock dependen del estilo (``P.ESTILO``, ver ``con_estilo``)
+y guardan uno por estilo.
 """
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import math
 
@@ -28,7 +30,7 @@ from manifold3d import Manifold
 
 import parametros as P
 from geometria import (SEGMENTOS, MarcoPuck, caja, casco, cilindro, esquinas, prisma_xz,
-                       revolucion, union)
+                       prisma_yz, revolucion, union)
 
 R = P.CARCASA_DIAMETRO / 2
 R_DOMO = R - P.DOMO_ACHIQUE
@@ -42,6 +44,33 @@ GRANDE = 400.0
 @functools.cache
 def marco() -> MarcoPuck:
     return MarcoPuck()
+
+
+def por_estilo(funcion):
+    """Como ``functools.cache``, pero guarda un resultado por estilo (``P.ESTILO``):
+    lo que depende de cómo se ve el dock se calcula una vez por variante."""
+    guardado: dict = {}
+
+    @functools.wraps(funcion)
+    def envoltura(*args):
+        clave = (P.ESTILO, *args)
+        if clave not in guardado:
+            guardado[clave] = funcion(*args)
+        return guardado[clave]
+    return envoltura
+
+
+@contextlib.contextmanager
+def con_estilo(estilo: str):
+    """Todo lo que se calcule adentro usa ese estilo del dock; después vuelve al de antes."""
+    if estilo not in P.ESTILOS:
+        raise ValueError(f"estilo '{estilo}': tiene que ser uno de {P.ESTILOS}")
+    anterior = P.ESTILO
+    P.ESTILO = estilo
+    try:
+        yield
+    finally:
+        P.ESTILO = anterior
 
 
 # ---------------------------------------------------------------------------
@@ -191,6 +220,17 @@ def envolvente_puck(holgura: float = P.HOLGURA_ENCASTRE, abierta: bool = True) -
     return marco().llevar(cil)
 
 
+def _pilar(lado: int) -> Manifold:
+    """La parte de adentro de una pinza, la que abraza el puck: de la cara interna
+    (A_PINZA) al costado del cuerpo, bajando hasta la base."""
+    m = marco()
+    x0, x1 = sorted((lado * A_PINZA, lado * P.CUERPO_ANCHO / 2))
+    adentro = m.a_dock(esquinas(x0, x1, P.PINZA_ABAJO, P.PINZA_ARRIBA, P.PINZA_ATRAS, C_FRENTE))
+    sombra = adentro.copy()
+    sombra[:, 2] = 0.0
+    return casco(np.vstack([adentro, sombra]))
+
+
 def _pinza(lado: int) -> Manifold:
     """Una pinza: el brazo del sprite que llega al borde de los 16 píxeles y sube al
     costado del puck. La parte de adentro baja hasta la base; la de afuera (lo que
@@ -203,10 +243,7 @@ def _pinza(lado: int) -> Manifold:
     def en_x(a0, a1):
         return sorted((lado * a0, lado * a1))
 
-    adentro = m.a_dock(esquinas(*en_x(A_PINZA, x_cuerpo), P.PINZA_ABAJO, P.PINZA_ARRIBA, c0, c1))
-    sombra = adentro.copy()
-    sombra[:, 2] = 0.0
-    pilar = casco(np.vstack([adentro, sombra]))
+    pilar = _pilar(lado)
 
     # esquinas() recorre x, después b, después c: las de b mínimo son 0, 1, 4 y 5.
     afuera = m.a_dock(esquinas(*en_x(x_cuerpo - 0.01, x_borde), P.PINZA_BRAZO, P.PINZA_ARRIBA, c0, c1))
@@ -406,15 +443,30 @@ def lastre_gramos() -> float:
     return lastre_cavidades().volume() / 1000 * P.LASTRE_DENSIDAD * P.LASTRE_LLENADO
 
 
-@functools.cache
+@por_estilo
 def dock_cuerpo() -> Manifold:
-    """El cuerpo del dock en su lugar del conjunto (apoyado sobre la base, z = BASE[2])."""
+    """El cuerpo del dock en su lugar del conjunto (apoyado sobre la base, z = BASE[2]).
+
+    Primero el volumen de afuera, que depende del estilo; después se cava lo
+    mecánico, igual en todos: el lugar del puck, la placa de apoyo y lo de abajo."""
     m = marco()
     ancho, fondo, t = P.BASE
     sobre_placa = m.caja(-GRANDE, GRANDE, -GRANDE, GRANDE, 0, GRANDE)
     cuerpo = caja(-P.CUERPO_ANCHO / 2, P.CUERPO_ANCHO / 2, 0, fondo, 0, P.CUERPO_ALTO) - sobre_placa
     cuna = caja(-A_PINZA, A_PINZA, P.PATA[1], fondo, 0, m.origen[2])
-    positivo = union([cuerpo, cuna, _pinza(1), _pinza(-1)])
+    if P.ESTILO == "actual":
+        positivo = union([cuerpo, cuna, _pinza(1), _pinza(-1)])
+        patas = _patas()
+    else:
+        # Las variantes conservan el bloque de atrás, la cuna y la parte de adentro
+        # de las pinzas (la que abraza el puck); el dibujo pone todo lo demás. Un
+        # estilo puede bajar el bloque de atrás hasta b = "espalda_b" (para que no
+        # asome detrás de la pantalla): tiene que seguir tapando el lastre.
+        tope = P.CLAWD_ESTILOS[P.ESTILO].get("espalda_b")
+        if tope is not None:
+            cuerpo = cuerpo ^ m.caja(-GRANDE, GRANDE, -GRANDE, tope, -GRANDE, GRANDE)
+        positivo = union([cuerpo, cuna, _pilar(1), _pilar(-1), clawd(P.ESTILO)])
+        patas = []
 
     alivio = envolvente_puck(P.HOLGURA_ENCASTRE + P.ALIVIO, abierta=False) ^ union(
         [caja(P.CUNA_ANCHO, A_PINZA, -GRANDE, GRANDE, -GRANDE, GRANDE),
@@ -422,10 +474,160 @@ def dock_cuerpo() -> Manifold:
     delante = m.caja(-GRANDE, GRANDE, -GRANDE, GRANDE, C_FRENTE, GRANDE)
     debajo = caja(-GRANDE, GRANDE, -GRANDE, GRANDE, -GRANDE, t)
     cortes = [envolvente_puck(), alivio, delante, debajo, _recorte_usb(1), _recorte_usb(-1)] + _placa_de_apoyo()
-    dock = positivo - union(cortes)
+    dock = positivo - union(cortes + list(huecos(P.ESTILO)))
 
-    dock = union([dock] + _patas())
+    dock = union([dock] + patas)
     return dock - union(list(_abajo().values()))
+
+
+# ---------------------------------------------------------------------------
+# Estilos: Clawd en píxeles, dibujado en el plano de la pantalla
+# ---------------------------------------------------------------------------
+# Mirando de frente y desde 30° arriba (la vista "como lo ves vos") se mira
+# perpendicular a la pantalla: lo que se ve son las coordenadas (a, b) del marco
+# del puck. Por eso cada variante se dibuja ahí, píxel por píxel, y el frente de
+# todo queda en el plano C_FRENTE (el corte "delante" de dock_cuerpo).
+
+LETRAS = set(".#lPh")
+APOYAN = "#Pl"      # lo que sostiene a una pinza que tiene encima
+SOLAPE = 0.01
+
+
+def b_pie() -> float:
+    """b donde el frente (c = C_FRENTE) baja hasta la pared del sensor (y = PATA[1]):
+    el borde de abajo del cuerpo. Debajo, entre las patas, queda esa pared."""
+    m = marco()
+    y = P.PATA[1]
+    # c = (y - oy) w_y + (z - oz) w_z = C_FRENTE  ->  z
+    z = m.origen[2] + (C_FRENTE - (y - m.origen[1]) * m.w[1]) / m.w[2]
+    return float(m.a_puck([0.0, y, z])[0][1])
+
+
+def grilla(estilo: str) -> tuple[float, list[str], float]:
+    """(lado del píxel, filas del dibujo, b del borde de arriba de la fila 0).
+
+    Si el estilo no dice ``arriba``, la última fila con cuerpo termina en b_pie()."""
+    datos = P.CLAWD_ESTILOS[estilo]
+    filas = list(datos["dibujo"])
+    if len({len(f) for f in filas}) != 1:
+        raise ValueError(f"estilo {estilo}: las filas del dibujo tienen que tener el mismo largo")
+    raras = set("".join(filas)) - LETRAS
+    if raras:
+        raise ValueError(f"estilo {estilo}: letras desconocidas en el dibujo: {sorted(raras)}")
+    lado = datos["pixel"]
+    if "arriba" in datos:
+        return lado, filas, datos["arriba"]
+    abajo = max(i for i, f in enumerate(filas) if "#" in f)
+    return lado, filas, b_pie() + (abajo + 1) * lado
+
+
+def _a_de(lado: float, columnas: int, col: int) -> float:
+    """a del borde izquierdo de la columna ``col`` (el dibujo va centrado en a = 0)."""
+    return (col - columnas / 2) * lado
+
+
+def _columna(x0: float, x1: float, y0: float, b_arriba: float) -> Manifold:
+    """Todo lo que queda debajo de b = b_arriba entre x0 y x1, desde y0 hasta el
+    fondo de la base y hasta la mesa: un píxel (o una pila) del cuerpo o una pata."""
+    m = marco()
+    return caja(x0, x1, y0, P.BASE[1], 0, GRANDE) ^ m.caja(-GRANDE, GRANDE, -GRANDE, b_arriba, -GRANDE, GRANDE)
+
+
+def _brazo(a0: float, a1: float, b0: float, b1: float, hondo: float, abajo: int) -> Manifold:
+    """Un tramo de pinza o brazo, de ``hondo`` mm detrás del frente. ``abajo``: 0 si
+    apoya en otro píxel; si no, el lado donde está lo que lo sostiene (+1 hacia +a,
+    -1 hacia -a): ahí lleva un chaflán a 45° que baja desde el borde de afuera
+    hasta ese lado (sin voladizos)."""
+    m = marco()
+    c0, c1 = C_FRENTE - hondo, C_FRENTE + 1.0
+    pts = m.a_dock(esquinas(a0, a1, b0, b1, c0, c1))
+    if abajo:
+        # esquinas() recorre a, después b, después c: las de b mínimo son 0, 1, 4 y 5.
+        chaflan = pts[[0, 1, 4, 5]].copy()
+        chaflan[:, 0] = a1 if abajo > 0 else a0
+        chaflan[:, 2] -= a1 - a0
+        pts = np.vstack([pts, chaflan])
+    return casco(pts)
+
+
+@functools.cache
+def clawd(estilo: str) -> Manifold:
+    """El volumen de afuera del dock para un estilo (ver CLAWD_ESTILOS)."""
+    lado, filas, arriba = grilla(estilo)
+    hondo = P.CLAWD_ESTILOS[estilo]["pinza_hondo"] * lado
+    columnas = len(filas[0])
+    partes = []
+
+    # Cuerpo y patas: cada columna, desde su píxel más alto hasta la mesa.
+    for col in range(columnas):
+        x0, x1 = _a_de(lado, columnas, col), _a_de(lado, columnas, col + 1)
+        for letra, y0 in (("#", P.PATA[1]), ("l", 0.0)):
+            filas_letra = [i for i, f in enumerate(filas) if f[col] == letra]
+            if filas_letra:
+                partes.append(_columna(x0, x1, y0, arriba - min(filas_letra) * lado))
+    # Pinzas: de a tramos horizontales de píxeles con lo mismo abajo. Un tramo sin
+    # nada abajo se apoya con un chaflán en el vecino de su fila que sí apoya (si
+    # tiene dos, en el de más adentro); una pinza en el aire es un error del dibujo.
+    for i, fila in enumerate(filas):
+        b1 = arriba - i * lado
+        debajo = filas[i + 1] if i + 1 < len(filas) else "." * columnas
+        col = 0
+        while col < columnas:
+            if fila[col] != "P":
+                col += 1
+                continue
+            apoyado = debajo[col] in APOYAN
+            fin = col
+            while fin + 1 < columnas and fila[fin + 1] == "P" and (debajo[fin + 1] in APOYAN) == apoyado:
+                fin += 1
+            a0, a1 = _a_de(lado, columnas, col), _a_de(lado, columnas, fin + 1)
+            abajo = 0
+            if not apoyado:
+                izquierda = col > 0 and fila[col - 1] in APOYAN
+                derecha = fin + 1 < columnas and fila[fin + 1] in APOYAN
+                if not (izquierda or derecha):
+                    raise ValueError(f"estilo {estilo}: la pinza de la fila {i}, columnas {col}-{fin}, "
+                                     "queda en el aire (sin nada abajo ni al lado)")
+                if izquierda and derecha:
+                    abajo = 1 if a0 + a1 < 0 else -1
+                else:
+                    abajo = 1 if derecha else -1
+            # 0,01 de más a los costados y abajo: se solapa con los vecinos en lugar de
+            # tocarlos cara contra cara (si no, el redondeo deja rendijas internas).
+            partes.append(_brazo(a0 - SOLAPE, a1 + SOLAPE, b1 - lado - SOLAPE, b1, hondo, abajo))
+            col = fin + 1
+    return union(partes)
+
+
+def _zonas_sin_hueco() -> list[tuple[float, float]]:
+    """Franjas de |x| del frente de abajo que un hueco no puede tocar: el bolsillo
+    del VL53L0X con su pared y los insertos de adelante con PARED_MIN alrededor."""
+    zonas = [(0.0, P.VL53_PLACA[0] / 2 + 0.4 + P.PARED_MIN)]
+    r = P.INSERTO[0] / 2 + P.PARED_MIN
+    zonas += [(abs(x) - r, abs(x) + r) for x, y in P.BASE_TORNILLOS if y < P.BASE[1] / 2]
+    return zonas
+
+
+@functools.cache
+def huecos(estilo: str) -> tuple[Manifold, ...]:
+    """Los huecos 'h' del dibujo: debajo del cuerpo, entre o al lado de las patas, la
+    pared retrocede un píxel con un chaflán a 45° arriba (se lee como la sombra del
+    cuerpo, y las patas quedan sueltas). Se cavan con lo mecánico."""
+    if estilo == "actual":
+        return ()
+    lado, filas, _ = grilla(estilo)
+    columnas = len(filas[0])
+    y0 = P.PATA[1]
+    z0 = float(marco().a_dock([0.0, b_pie(), C_FRENTE])[0][2])     # borde de abajo del frente
+    perfil = [(y0 - 1.0, -1.0), (y0 + lado, -1.0), (y0 + lado, z0 - lado), (y0, z0), (y0 - 1.0, z0 + 1.0)]
+    out = []
+    for col in sorted({c for f in filas for c, ch in enumerate(f) if ch == "h"}):
+        x0, x1 = _a_de(lado, columnas, col), _a_de(lado, columnas, col + 1)
+        cerca, lejos = sorted((abs(x0), abs(x1)))
+        if x0 * x1 < 0 or any(cerca < d1 and lejos > d0 for d0, d1 in _zonas_sin_hueco()):
+            raise ValueError(f"estilo {estilo}: el hueco de la columna {col} toca el sensor o un inserto")
+        out.append(prisma_yz(perfil, x0, x1))
+    return tuple(out)
 
 
 def dock_cuerpo_para_imprimir() -> Manifold:
@@ -494,7 +696,7 @@ PRUEBA_PINZAS = (-37.0, 37.0, -GRANDE, 52.0, 34.0, 50.0)
 PRUEBA_PLACA = (-17.0, 17.0, 16.0, 48.0, 14.0, 31.0)
 
 
-@functools.cache
+@por_estilo
 def prueba_pinzas() -> Manifold:
     """Rebanada horizontal del dock a la altura del USB-C: las dos pinzas con sus
     rebajes y la placa con los imanes de arriba, impresa parada como el dock (el
@@ -502,7 +704,7 @@ def prueba_pinzas() -> Manifold:
     return _trozo_del_dock(*PRUEBA_PINZAS)
 
 
-@functools.cache
+@por_estilo
 def prueba_placa() -> Manifold:
     """El trozo del dock con la cuna y la ranura de la chaveta, los imanes de abajo,
     los bolsillos de los pogos y la marca de VBUS, en la orientación del dock."""

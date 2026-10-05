@@ -30,12 +30,14 @@ def centroide(solido: Manifold) -> np.ndarray:
 
 
 def masas(con_lastre: bool = True) -> list[tuple[str, float, np.ndarray]]:
-    """(nombre, gramos, centro) de cada cosa del conjunto armado, en el marco del dock."""
-    return list(_masas(con_lastre))
+    """(nombre, gramos, centro) de cada cosa del conjunto armado, en el marco del dock
+    (con el dock del estilo de ahora, P.ESTILO)."""
+    return list(_masas(con_lastre, P.ESTILO))
 
 
 @functools.cache
-def _masas(con_lastre: bool) -> tuple:
+def _masas(con_lastre: bool, estilo: str) -> tuple:
+    # ``estilo`` no se usa adentro: está para que el caché guarde una cuenta por estilo.
     out = []
     for nombre, (solido, _, material) in piezas.conjunto().items():
         if material == "pla":

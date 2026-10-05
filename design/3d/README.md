@@ -3,7 +3,7 @@
 Clawdin vive en dos partes:
 
 - **El puck**: la placa con su carcasa original **-B** de Waveshare y un **domo trasero** impreso, atornillado con tres M2 a los postes de la placa. Adentro van la batería y el parlante, apilados. Atrás tiene dos pares de contactos pogo, imanes escondidos detrás de una piel de 0,7 mm y un diente (la chaveta) a las 6. Mide Ø51 y 28 mm de espesor (12,1 de la -B + 15,9 del domo).
-- **El dock**: Clawd en vóxeles, el sprite de `studio/js/pixel.js` hecho cangrejo de escritorio. Las pinzas abrazan el puck reclinado 30°, la placa de atrás lo alinea con los imanes y la chaveta, los pogos le pasan 5 V y un bus I2C, y adelante, entre las patitas, un VL53L0X te ve llegar. Abajo lleva lastre, patitas de goma y entra un USB-C.
+- **El dock**: Clawd en vóxeles, el sprite de `studio/js/pixel.js` hecho cangrejo de escritorio. Las pinzas abrazan el puck reclinado 30°, la placa de atrás lo alinea con los imanes y la chaveta, los pogos le pasan 5 V y un bus I2C, y adelante, entre las patitas, un VL53L0X te ve llegar. Abajo lleva lastre, patitas de goma y entra un USB-C. Funciona, pero de frente parece un bloque: hay [tres variantes estéticas para elegir](#cómo-se-ve-tres-variantes-para-elegir), con lo mecánico igual.
 
 Todo sale de código paramétrico en Python ([manifold3d](https://github.com/elalish/manifold)): cambiás una medida en [`parametros.py`](parametros.py), corrés `generar.py` y salen los STL, los 3MF y los renders nuevos. Los tests (suite `cad`) verifican mallas, holguras, paredes, voladizos, imanes, cómo sale el puck, el sensor, el USB-C y la estabilidad.
 
@@ -15,6 +15,7 @@ Todo sale de código paramétrico en Python ([manifold3d](https://github.com/ela
 |---|---|---|---|
 | Domo trasero del puck | `stl/puck_domo.stl` | Cara trasera (pogos, rejilla) en la cama | No |
 | Cuerpo del dock | `stl/dock_cuerpo.stl` | Parado, con lo de abajo en la cama (lastre, canal y bolsillos quedan abiertos a la cama) | No |
+| Cuerpo del dock, variantes A, B y C | `stl/variantes/dock_cuerpo_A.stl` (`_B`, `_C`) | Igual que el cuerpo. Son para mirarlas en el slicer: para imprimir una, elegila con `ESTILO` (ver abajo) | No |
 | Base del dock | `stl/dock_base.stl` | Acostada, con los alojamientos de las cabezas de los tornillos para abajo | No |
 | Prueba: imanes, pogos, inserto | `stl/prueba_imanes_pogo.stl` | Acostada, alojamientos para arriba (como en el domo) | No |
 | Prueba: anillo | `stl/prueba_anillo.stl` | Acostado | No |
@@ -38,6 +39,42 @@ Ninguna pieza necesita soportes, pero la impresora sí tiene que "puentear" algu
 | [`png/pruebas.png`](png/pruebas.png): las piezas de prueba | |
 
 La vista "como lo ves vos" de `png/conjunto.png` es la de quien está sentado frente al escritorio: de frente y desde 30° arriba, perpendicular a la pantalla.
+
+## Cómo se ve: tres variantes para elegir
+
+El dock de hoy (`ESTILO = "actual"`) anda, pero de frente parece un bloque y no el cangrejo. Las variantes A, B y C se leen como Clawd, el sprite `CLAWD` de `studio/js/pixel.js`: un cuerpo ancho, las pinzas a los costados y cuatro patitas finas en dos pares, con un hueco al medio. Los ojos los sigue poniendo la pantalla.
+
+![Las tres variantes, de frente, en la misma escala](png/variantes.png)
+
+| | A: fiel al sprite | B: saluda | C: asomado | Hoy |
+|---|---|---|---|---|
+| Cómo es | El sprite tal cual, con píxeles de 7,3 mm. El cuerpo (12 x 8 píxeles) rodea la pantalla, los bracitos-pinza de 2 x 2 salen a media altura y abrazan el puck, y las cuatro patitas quedan adelante, con el sensor en el hueco del medio. | La pantalla es la cara y el cuerpo apenas la enmarca: tiene el ancho de hoy, con píxeles de 5,5 mm. Los brazos suben por los costados y las pinzas, abiertas, saludan por arriba de la cabeza. | Mi propuesta: el cuerpo ancho y las pinzas de A, en el mismo lugar del sprite, pero el cuerpo es más bajo y la cara redonda asoma por arriba, como una cabeza. Queda libre para tocarla y sacarla, y es 10 mm más bajo que A. | El bloque con las pinzas en V. |
+| Lámina (de frente, de 3/4 y de costado) | [`png/variante_A.png`](png/variante_A.png) | [`png/variante_B.png`](png/variante_B.png) | [`png/variante_C.png`](png/variante_C.png) | [`png/conjunto.png`](png/conjunto.png) |
+| Cuerpo del dock (ancho x fondo x alto) | 117 x 70 x 68 mm | 110 x 70 x 79 mm | 117 x 70 x 58 mm | 88 x 70 x 54 mm |
+| PLA del cuerpo | ~109 g | ~74 g | ~92 g | ~64 g |
+| Conjunto armado, con lastre | ~297 g | ~262 g | ~281 g | ~252 g |
+| Empujón en el borde de arriba de la pantalla: vuelca / patina | 1,86 / 3,09 N | 1,62 / 2,73 N | 1,81 / 2,92 N | 1,56 / 2,63 N |
+
+Lo mecánico es lo mismo en las cuatro: la cuna, la parte de las pinzas que abraza el puck, la placa con imanes y pogos, el sensor, el USB-C, el lastre, la base y las patitas de goma. Cambia el volumen de afuera. Las variantes pesan más, y como casi todo ese peso va adelante del borde de atrás del apoyo, las tres aguantan un empujón algo más fuerte que el dock de hoy.
+
+**Por qué se lee como Clawd.** Mirando "como lo ves vos" se mira perpendicular a la pantalla, así que lo que se ve es el plano de la pantalla (las coordenadas a y b del puck). Cada variante es un dibujo de píxeles en ese plano, en `CLAWD_ESTILOS` de [`parametros.py`](parametros.py), y de frente se ve tal cual. Un test lo verifica tirando un rayo por cada píxel. Con estas letras:
+
+- `#`: el cuerpo, que baja hasta la base y llega hasta el fondo;
+- `P`: una pinza o un brazo. Si no tiene nada abajo, lo sostiene un chaflán a 45° hacia su vecino (de frente se ve como su sombra);
+- `l`: una pata, que llega hasta el borde de adelante de la base;
+- `h`: un hueco. Abajo del cuerpo, la pared retrocede un píxel con un chaflán: se ve una franja oscura y las patitas quedan sueltas. Frente al sensor y a los insertos de adelante no se puede (el código avisa), así que el hueco del medio es la pared del VL53L0X con su ventana.
+
+Como en el dock de hoy, todo el frente queda 1 mm detrás de la pantalla (`FRENTE_LIBRE`): nada se pone delante de la cara.
+
+**Cómo elegir una:**
+
+1. Mirá [`png/variantes.png`](png/variantes.png) (las tres de frente, en la misma escala) y la lámina de cada una. Para verla en 3D, abrí `stl/variantes/dock_cuerpo_A.stl` (o `_B`, `_C`) en el slicer.
+2. En [`parametros.py`](parametros.py), cambiá `ESTILO = "actual"` por `"A"`, `"B"` o `"C"`.
+3. Corré `generar.py` y los tests. `stl/dock_cuerpo.stl`, `prueba_pinzas.stl`, `prueba_placa.stl`, el 3MF y los PNG salen con esa variante. El domo, la base y las otras piezas de prueba no cambian.
+
+Para retocar una, cambiá su dibujo o el tamaño del píxel en `CLAWD_ESTILOS`, regenerá y corré los tests: te avisan si algo dejó de entrar, de sostenerse o de imprimirse sin soportes.
+
+**Al imprimir:** A y C miden 117 mm de ancho (las pinzas asoman 13 mm de cada lado de la base) y B, 79 mm de alto. Las tres entran en la cama de 220 x 220 y no agregan voladizos: las pinzas se sostienen con chaflanes a 45°, y las de B, además, en el brazo. Con 15 % de relleno, A lleva ~45 g más de PLA que el dock de hoy, C ~28 g y B ~10 g.
 
 ## Impresión
 
@@ -194,6 +231,7 @@ Las medidas confirmadas salen de los dibujos acotados de Waveshare (placa sola y
 - [ ] Que el VL53L0X responda en IO17/IO18 con el puck en el dock (cuando exista el código), y que con el puck en el dock y **nadie adelante** mida lejos (más de 1 m), no la mesa ni el dock.
 - [ ] Que el parlante se escuche bien con el puck apoyado (sale por el rebaje y la canaleta de la placa) y que el micrófono escuche por los conductos.
 - [ ] Que el puck se saque como dice el armado (sosteniendo el dock) sin un tirón, y que apoyado quede firme con los pogos haciendo contacto.
+- [ ] Con la variante que elijas impresa, a la luz del escritorio: que de frente se lea Clawd (los renders no tienen sombras) y que el puck entre y salga igual que con el dock de hoy. Antes, imprimí su `prueba_pinzas` (cambia con la variante).
 
 ## Estabilidad
 
@@ -212,12 +250,12 @@ Lo calcula `analisis.py`, que usa el lastre que entra o 100 g, lo que sea menos,
 
 | Archivo | Qué hay |
 |---|---|
-| `parametros.py` | Todas las medidas, con su estado (`confirmada`, `MEDIR`, `diseño`) y su fuente. Los marcos de referencia del puck (a, b, c) y del dock (x, y, z). |
+| `parametros.py` | Todas las medidas, con su estado (`confirmada`, `MEDIR`, `diseño`) y su fuente. Los marcos de referencia del puck (a, b, c) y del dock (x, y, z). El estilo del dock (`ESTILO`) y el dibujo de cada variante (`CLAWD_ESTILOS`). |
 | `geometria.py` | Cajas, cilindros, conos, revoluciones, el marco del puck dentro del dock (30°). |
-| `piezas.py` | Cada pieza y los modelos de referencia para el conjunto y los tests: la -B con sus botones, batería, parlante, imanes, pogos, fichas y patitas. |
+| `piezas.py` | Cada pieza y los modelos de referencia para el conjunto y los tests: la -B con sus botones, batería, parlante, imanes, pogos, fichas y patitas. Los estilos del dock: `clawd()` arma el volumen de afuera a partir del dibujo y `con_estilo()` calcula todo con otra variante. |
 | `analisis.py` | Masas, centro de masa, apoyo, vuelco, empujón y deslizamiento, fuerza de los imanes (modelo de cargas superficiales), lo que cuesta sacar el puck, voladizos. |
-| `render.py` | Un rasterizador con z-buffer en numpy (sin OpenGL) para los PNG, con rótulos. |
-| `generar.py` | Escribe los STL, los 3MF y los PNG, y muestra las cuentas de este README. |
+| `render.py` | Un rasterizador con z-buffer en numpy (sin OpenGL) para los PNG, con rótulos (y la misma escala para varias vistas). |
+| `generar.py` | Escribe los STL, los 3MF y los PNG (también los de las variantes) y muestra las cuentas de este README. |
 | `tests/` | La suite `cad`. |
 
 Para regenerar (en Linux o macOS, `design/3d/.venv/bin/python` en lugar de `design/3d/.venv/Scripts/python`):
@@ -228,7 +266,7 @@ design/3d/.venv/Scripts/python -m pip install -r design/3d/requirements.txt
 design/3d/.venv/Scripts/python design/3d/generar.py
 ```
 
-Los tests corren con `tools/run_tests.py --only cad` (usa `design/3d/.venv` si existe; sin manifold3d, los tests de las piezas se saltean con un aviso). Verifican:
+Los tests corren con `tools/run_tests.py --only cad` (usa `design/3d/.venv` si existe; sin manifold3d, los tests de las piezas se saltean con un aviso). Todo lo que depende del dock corre una vez por estilo (el de hoy, A, B y C). Verifican:
 
 - mallas cerradas, manifold y de una pieza;
 - que entren en la cama de 220 x 220 y apoyen en z = 0, con la primera capa grande;
@@ -241,6 +279,7 @@ Los tests corren con `tools/run_tests.py --only cad` (usa `design/3d/.venv` si e
 - paredes de 1,6 mm donde corresponde (costado, fondo y chaflán del domo, alrededor de las cabezas, placa de apoyo, frente y techo del sensor, paredes del lastre y del USB-C);
 - que el cono del VL53L0X no toque nada ni vea la mesa, y que entre entero un enchufe USB-C con el sobremoldeado más grande de la norma;
 - voladizos agrupados y conocidos, el lastre, las patitas, el centro de masa, el vuelco, el empujón y el deslizamiento;
-- que nada del conjunto se pise ni tape la pantalla, y que los STL y los 3MF del repo sean los que salen del código y estén acomodados en la cama.
+- que nada del conjunto se pise ni tape la pantalla, y que los STL y los 3MF del repo sean los que salen del código y estén acomodados en la cama;
+- en las variantes: que A sea el sprite `CLAWD` tal cual, que los dibujos sean simétricos y tengan cuatro patitas en dos pares y pinzas a los costados, que de frente se vea el dibujo, que el lastre siga encerrado con 1,6 mm de pared, que ningún hueco toque el sensor ni una pinza quede en el aire, y que los STL de `stl/variantes` estén al día.
 
 Lo que no verifican: que una impresora de verdad respete las holguras, la resistencia de las piezas, el sonido y el micrófono a través del domo, ni nada eléctrico.

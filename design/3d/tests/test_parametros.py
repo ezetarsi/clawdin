@@ -1,9 +1,13 @@
 """Los parámetros: cada medida dice de dónde sale, y las que hay que medir están en
-la lista "Probar con la placa" del README. No necesita paquetes extra."""
+la lista "Probar con la placa" del README; los dibujos de los estilos del dock son
+Clawd (A, el sprite tal cual). No necesita paquetes extra."""
 
 from __future__ import annotations
 
 import math
+import re
+
+import pytest
 
 import parametros as P
 from conftest import CARPETA
@@ -67,3 +71,56 @@ def test_el_readme_lista_lo_que_hay_que_medir():
     readme = (CARPETA / "README.md").read_text(encoding="utf-8")
     faltan = [n for n, (estado, _) in P.FUENTES.items() if estado == "MEDIR" and f"`{n}`" not in readme]
     assert not faltan, f"el README no dice que hay que medir: {faltan}"
+
+
+# ---------------------------------------------------------------------------
+# Estilos del dock: los dibujos de CLAWD_ESTILOS
+# ---------------------------------------------------------------------------
+
+def sprite_clawd() -> list[str]:
+    """El sprite CLAWD de studio/js/pixel.js (16 x 10): '#' cuerpo, 'e' ojo, '.' nada."""
+    from conftest import REPO
+    texto = (REPO / "studio" / "js" / "pixel.js").read_text(encoding="utf-8")
+    bloque = re.search(r"export const CLAWD = \[(.*?)\];", texto, re.S).group(1)
+    return re.findall(r"'([.#e]+)'", bloque)
+
+
+def test_estilos():
+    assert P.ESTILO in P.ESTILOS and "actual" in P.ESTILOS
+    assert set(P.CLAWD_ESTILOS) == set(P.ESTILOS) - {"actual"}
+    for estilo, datos in P.CLAWD_ESTILOS.items():
+        filas = datos["dibujo"]
+        assert len({len(f) for f in filas}) == 1, estilo
+        assert set("".join(filas)) <= set(".#lPh"), estilo
+        assert datos["pixel"] > 0 and datos["pinza_hondo"] >= 1, estilo
+
+
+def test_la_variante_a_es_el_sprite_clawd():
+    """A es el sprite tal cual: los ojos los pone la pantalla y los huecos son sombra."""
+    sprite = [f.replace("e", "#") for f in sprite_clawd()]
+    assert len(sprite) == 10 and all(len(f) == 16 for f in sprite)
+    dibujo = ["".join("#" if ch in "#lP" else "." for ch in f) for f in P.CLAWD_ESTILOS["A"]["dibujo"]]
+    assert dibujo == sprite
+
+
+@pytest.mark.parametrize("estilo", sorted(P.CLAWD_ESTILOS))
+def test_dibujo_simetrico(estilo):
+    for fila in P.CLAWD_ESTILOS[estilo]["dibujo"]:
+        assert fila == fila[::-1], fila
+
+
+@pytest.mark.parametrize("estilo", sorted(P.CLAWD_ESTILOS))
+def test_cuatro_patitas_finas_en_dos_pares_y_pinzas_a_los_costados(estilo):
+    """Lo que hace que se lea como Clawd: cuatro patitas de un píxel en dos pares, con
+    el hueco del medio más ancho que el de cada par, y pinzas que asoman del cuerpo
+    a los dos costados."""
+    filas = P.CLAWD_ESTILOS[estilo]["dibujo"]
+    patas = [f for f in filas if "l" in f]
+    assert patas and all(f == patas[0] for f in patas)
+    cols = [i for i, ch in enumerate(patas[0]) if ch == "l"]
+    assert len(cols) == 4
+    par, medio = cols[1] - cols[0], cols[2] - cols[1]
+    assert par >= 2 and medio > par and cols[3] - cols[2] == par
+    cuerpo = [i for f in filas for i, ch in enumerate(f) if ch == "#"]
+    pinzas = [i for f in filas for i, ch in enumerate(f) if ch == "P"]
+    assert min(pinzas) < min(cuerpo) and max(pinzas) > max(cuerpo)

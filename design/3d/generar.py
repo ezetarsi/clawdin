@@ -5,7 +5,9 @@
 
 Salidas: design/3d/stl/*.stl, dos 3MF (stl/clawdin_pruebas.3mf con las piezas de
 prueba y stl/clawdin_piezas.3mf con las finales, cada uno acomodado en una cama de
-220 x 220) y design/3d/png/*.png.
+220 x 220) y design/3d/png/*.png, todo con el estilo de P.ESTILO. Además, el cuerpo
+del dock de cada variante en stl/variantes/dock_cuerpo_<letra>.stl, su lámina en
+png/variante_<letra>.png y las tres juntas en png/variantes.png.
 Después de cambiar un parámetro, volvé a correrlo: un test compara los STL del
 repo con lo que sale del código.
 """
@@ -31,6 +33,16 @@ from geometria import a_malla  # noqa: E402
 
 STL = AQUI / "stl"
 PNG = AQUI / "png"
+VARIANTES = STL / "variantes"
+
+
+def variantes() -> list[str]:
+    """Las variantes estéticas del dock (todos los estilos menos el de hoy)."""
+    return [e for e in P.ESTILOS if e != "actual"]
+
+
+def ruta_variante(estilo: str) -> Path:
+    return VARIANTES / f"dock_cuerpo_{estilo}.stl"
 
 
 def guardar_stl(solido, ruta: Path, nombre: str) -> None:
@@ -126,13 +138,17 @@ def _obj(solido, color):
     return v, f, color
 
 
+def _armado() -> list:
+    """El conjunto armado (con el estilo de ahora) y los ojos en la pantalla."""
+    armado = [_obj(s, c) for s, c, _ in piezas.conjunto().values()]
+    armado.append(_obj(piezas.marco().llevar(piezas.ojos_pantalla()), piezas.CORAL))
+    return armado
+
+
 def renders() -> dict[str, "Image"]:
     import render as R
 
-    m = piezas.marco()
-    conj = piezas.conjunto()
-    armado = [_obj(s, c) for s, c, _ in conj.values()]
-    armado.append(_obj(m.llevar(piezas.ojos_pantalla()), piezas.CORAL))
+    armado = _armado()
     dock = [_obj(piezas.dock_cuerpo(), piezas.CORAL)]
     out = {}
     out["conjunto"] = R.mosaico([
@@ -179,6 +195,31 @@ def renders() -> dict[str, "Image"]:
     return out
 
 
+def renders_variantes() -> dict[str, "Image"]:
+    """Una lámina por variante (grande, como la ves vos; chicas, de 3/4 y de costado)
+    y png/variantes.png: las tres de frente, lado a lado, con la misma escala."""
+    import render as R
+
+    armados = {}
+    for estilo in variantes():
+        with piezas.con_estilo(estilo):
+            armados[estilo] = _armado()
+    encuadre = R.limites([o for a in armados.values() for o in a], 0, 30)
+    out, frentes = {}, []
+    for estilo, armado in armados.items():
+        nombre = P.CLAWD_ESTILOS[estilo]["nombre"]
+        grande = R.render(armado, 0, 30, ancho=1000, alto=880,
+                          titulo=f"{estilo}: {nombre}. Como lo ves vos: de frente, desde 30° arriba")
+        tres_cuartos = R.render(armado, -32, 18, ancho=640, alto=440, titulo="de 3/4")
+        costado = R.render(armado, 90, 4, ancho=640, alto=440, titulo="de costado")
+        out[f"variante_{estilo}"] = R.lamina(grande, [tres_cuartos, costado])
+        frente = R.render(armado, 0, 30, ancho=640, alto=620, encuadre=encuadre,
+                          titulo=f"         {nombre}")
+        frentes.append(R.letra(frente, estilo, 56))
+    out["variantes"] = R.mosaico(frentes, len(frentes))
+    return out
+
+
 def _rotulos_de_abajo() -> list:
     """Qué es cada bolsillo en la vista de abajo del dock (los números del armado)."""
     pos, _ = piezas.vl53_sensor()
@@ -209,16 +250,27 @@ def main(argv=None) -> int:
     for archivo, nombres in TRESMF.items():
         guardar_3mf({n: partes[n] for n in nombres}, STL / archivo)
         print(f"stl/{archivo}  {(STL / archivo).stat().st_size / 1024:.0f} KB")
+    VARIANTES.mkdir(exist_ok=True)
+    for estilo in variantes():
+        with piezas.con_estilo(estilo):
+            solido = piezas.dock_cuerpo_para_imprimir()
+        ruta = ruta_variante(estilo)
+        guardar_stl(solido, ruta, f"dock_cuerpo {estilo}")
+        print(f"{ruta.relative_to(AQUI).as_posix()}  {solido.num_tri():6d} triángulos  "
+              f"{solido.volume() / 1000:6.1f} cm³  {ruta.stat().st_size / 1024:6.0f} KB")
 
     if not args.sin_png:
         PNG.mkdir(exist_ok=True)
-        for nombre, imagen in renders().items():
+        for nombre, imagen in {**renders(), **renders_variantes()}.items():
             ruta = PNG / f"{nombre}.png"
             imagen.save(ruta, optimize=True)
             print(f"{ruta.relative_to(AQUI)}  {ruta.stat().st_size / 1024:.0f} KB")
 
     print()
     for linea in resumen():
+        print(linea)
+    print()
+    for linea in resumen_variantes():
         print(linea)
     print(f"Listo en {time.monotonic() - inicio:.0f} s.")
     return 0
@@ -253,6 +305,22 @@ def resumen() -> list[str]:
         f"Con una sola mano el dock patina con {arr['deslizamiento']:.2f} N y se vuelca para adelante con "
         f"{arr['vuelco']:.2f} N: hay que sostenerlo.",
     ]
+
+
+def resumen_variantes() -> list[str]:
+    """Lo que cambia de una variante a otra (para la tabla del README)."""
+    out = []
+    for estilo in P.ESTILOS:
+        with piezas.con_estilo(estilo):
+            cuerpo = piezas.dock_cuerpo()
+            x0, y0, z0, x1, y1, z1 = cuerpo.bounding_box()
+            gramos = {n: g for n, g, _ in analisis.masas(False)}["dock_cuerpo"]
+            est, emp = analisis.estabilidad(True), analisis.empuje(True)
+            out.append(f"Estilo {estilo}: cuerpo de {x1 - x0:.0f} x {y1 - y0:.0f} x {z1 - z0:.0f} mm, "
+                       f"{gramos:.0f} g; conjunto {est['gramos']:.0f} g, margen {est['margen_mm']:.1f} mm, "
+                       f"vuelca a {est['vuelco_grados']:.0f}°, empujón: vuelca con {emp['vuelco']:.2f} N "
+                       f"y patina con {emp['deslizamiento']:.2f} N.")
+    return out
 
 
 if __name__ == "__main__":
