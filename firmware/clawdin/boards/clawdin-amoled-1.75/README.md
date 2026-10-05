@@ -1,0 +1,22 @@
+# Clawdin en la Waveshare ESP32-S3-Touch-AMOLED-1.75
+
+Variante de placa de xiaozhi-esp32 para Clawdin. Usa los mismos pines, la misma inicialización del CO5300 y del AXP2101 y el mismo códec de audio que `main/boards/waveshare/esp32-s3-touch-amoled-1.75`, pero la pantalla muestra la cara de Clawdin en lugar de la interfaz de LVGL.
+
+| Compilación | Placa |
+|---|---|
+| `clawdin-amoled-1.75` | ESP32-S3-Touch-AMOLED-1.75 (con TCA9554) |
+| `clawdin-amoled-1.75c` | ESP32-S3-Touch-AMOLED-1.75C (pines de la variante C) |
+
+Cambios respecto de la placa original:
+
+- `ClawdinFaceDisplay` en lugar de `CustomLcdDisplay`: sin pantalla de LVGL, sin subtítulos ni emojis.
+- El táctil va al director de gestos (aprobar girando por el anillo, rechazar deslizando hacia abajo, toques).
+- BOOT: un toque corto abre o cierra la charla; mantenerlo 1 s rechaza el permiso pendiente. Se quitó el doble toque que cambiaba el modo AEC.
+- Acelerómetro QMI8658: sacudón, levantarlo y modo bolsillo (boca abajo).
+- VBUS del AXP2101: detecta el dock (`en_casa` y `upa`).
+- Sin apagado automático a los 5 minutos en batería: el modo bolsillo mantiene vivas las notificaciones.
+- Herramientas MCP: `self.clawdin.start_pomodoro`, `self.clawdin.stop_pomodoro`, `self.clawdin.set_drama_mode`.
+
+Ajustes en `config.h`: `CLAWDIN_DISPLAY_FPS` (30 por defecto) y `CLAWDIN_IMU_SCREEN_UP_SIGN` (signo del eje Z con la pantalla hacia arriba; hay que verificarlo en la placa real).
+
+Instrucciones de instalación y compilación: `firmware/clawdin/README.md`.

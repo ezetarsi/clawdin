@@ -1,0 +1,54 @@
+# Clawdin sources for xiaozhi-esp32's main/CMakeLists.txt.
+#
+# Include it from the board-type chain, inside each Clawdin branch (one
+# CONFIG_BOARD_TYPE_* per elseif: scripts/build.py parses these lines):
+#
+#   elseif(CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75)
+#       set(BOARD_DIR "clawdin-amoled-1.75")
+#       set(BUILTIN_TEXT_FONT font_noto_sans_basic_30_4)
+#       set(BUILTIN_ICON_FONT font_material_symbols_30_4)
+#       set(DEFAULT_EMOJI_COLLECTION noto-color-emoji_64)
+#       include("${CMAKE_CURRENT_SOURCE_DIR}/clawdin/cmake/clawdin.cmake")
+#   elseif(CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75C)
+#       (same lines)
+#
+# Expected layout inside the xiaozhi checkout:
+#   main/clawdin/        <- firmware/clawdin  (director, render, display, drivers)
+#   main/clawdin_face/   <- firmware/face     (include/, src/)
+#   main/boards/clawdin-amoled-1.75/  <- firmware/clawdin/boards/clawdin-amoled-1.75
+#
+# It runs in the scope of main/CMakeLists.txt, so it can append to SOURCES and
+# INCLUDE_DIRS before idf_component_register().
+
+set(CLAWDIN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/clawdin")
+set(CLAWDIN_FACE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/clawdin_face")
+
+if(NOT EXISTS "${CLAWDIN_FACE_DIR}/include/clawdin_face.h")
+    message(FATAL_ERROR "Clawdin: missing ${CLAWDIN_FACE_DIR}/include/clawdin_face.h "
+                        "(copy firmware/face to main/clawdin_face)")
+endif()
+
+file(GLOB CLAWDIN_FACE_SOURCES
+    "${CLAWDIN_FACE_DIR}/src/*.cpp"
+    "${CLAWDIN_FACE_DIR}/src/*.cc"
+)
+
+list(APPEND SOURCES
+    "${CLAWDIN_DIR}/director/gesture_director.cc"
+    "${CLAWDIN_DIR}/director/destructive_command.cc"
+    "${CLAWDIN_DIR}/director/motion_classifier.cc"
+    "${CLAWDIN_DIR}/render/frame_compositor.cc"
+    "${CLAWDIN_DIR}/render/pixel_font.cc"
+    "${CLAWDIN_DIR}/display/face_bridge.cc"
+    "${CLAWDIN_DIR}/display/clawdin_face_display.cc"
+    "${CLAWDIN_DIR}/drivers/qmi8658.cc"
+    ${CLAWDIN_FACE_SOURCES}
+)
+
+list(APPEND INCLUDE_DIRS
+    "${CLAWDIN_DIR}/director"
+    "${CLAWDIN_DIR}/render"
+    "${CLAWDIN_DIR}/display"
+    "${CLAWDIN_DIR}/drivers"
+    "${CLAWDIN_FACE_DIR}/include"
+)

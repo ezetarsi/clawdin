@@ -1,0 +1,15 @@
+# Lines to add to main/Kconfig.projbuild of xiaozhi-esp32
+# (tools/install_into_xiaozhi.py does it for you).
+#
+# 1) Inside "choice BOARD_TYPE", next to the Waveshare 1.75 entries:
+
+    config BOARD_TYPE_CLAWDIN_AMOLED_1_75
+        bool "Clawdin (Waveshare ESP32-S3-Touch-AMOLED-1.75)"
+        depends on IDF_TARGET_ESP32S3
+    config BOARD_TYPE_CLAWDIN_AMOLED_1_75C
+        bool "Clawdin (Waveshare ESP32-S3-Touch-AMOLED-1.75C)"
+        depends on IDF_TARGET_ESP32S3
+
+# 2) In "config USE_DEVICE_AEC", add to the "depends on" board list:
+#
+#        || BOARD_TYPE_CLAWDIN_AMOLED_1_75 || BOARD_TYPE_CLAWDIN_AMOLED_1_75C

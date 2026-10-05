@@ -1,0 +1,170 @@
+# Clawdin: configuración de xiaozhi-esp32-server (0.9.7)
+#
+# Es el archivo que el server lee como data/.config.yaml: se aplica encima de su
+# config.yaml de fábrica (config/config_loader.py, merge_configs). Los
+# diccionarios se combinan clave por clave y las listas se reemplazan enteras.
+#
+# El server NO expande variables de entorno. Por eso este archivo es una
+# plantilla: al arrancar el contenedor, clawdin.deploy.render_config reemplaza
+# ${VAR}, ${VAR:-default} y ${VAR:?mensaje} con el entorno (el .env de
+# deploy/) y escribe data/.config.yaml. Sin Docker:
+#
+#   python -m clawdin.deploy.render_config --template config.example.yaml \
+#       --env-file ../deploy/.env --output <xiaozhi-server>/data/.config.yaml
+#
+# Ninguna clave va escrita acá. Ver deploy/.env.example.
+#
+# Las claves de las APIs (Anthropic, Groq, OpenAI) tampoco quedan escritas en
+# data/.config.yaml: van como $${VARIABLE}, que render_config deja tal cual
+# (${VARIABLE}) y los proveedores de Clawdin leen del entorno del contenedor
+# al arrancar (el .env entra por env_file). render_config igual controla que
+# la variable exista. La única excepción es CLAWDIN_AUTH_KEY: el server la lee
+# sólo de server.auth_key (app.py), así que esa sí queda en el archivo.
+
+# ----------------------------------------------------------------------------- server
+server:
+  ip: 0.0.0.0
+  port: 8000          # websocket (detrás de Caddy, no se publica)
+  http_port: 8003     # OTA y visión (detrás de Caddy, no se publica)
+  # Lo que el OTA le manda al aparato para conectarse. Con TLS en Caddy:
+  # wss://<dominio>/xiaozhi/v1/. Para probar en la red local sin TLS:
+  # CLAWDIN_WEBSOCKET_URL=ws://192.168.x.y:8000/xiaozhi/v1/
+  websocket: ${CLAWDIN_WEBSOCKET_URL:-wss://${CLAWDIN_DOMAIN:?definí CLAWDIN_DOMAIN (el dominio del VPS) o CLAWDIN_WEBSOCKET_URL}/xiaozhi/v1/}
+  vision_explain: ${CLAWDIN_VISION_URL:-https://${CLAWDIN_DOMAIN:-localhost}/mcp/vision/explain}
+  # Horas respecto de UTC que el OTA le manda al aparato junto con la hora
+  # (el server lo multiplica por 60). Sin esto no hay modo noche ni reloj.
+  timezone_offset: -3
+  # Firma de los tokens que el OTA le da al aparato. Fija (si cambia en cada
+  # arranque, el aparato no se puede reconectar hasta reiniciarse). Queda
+  # escrita en data/.config.yaml porque el server no la lee del entorno.
+  auth_key: ${CLAWDIN_AUTH_KEY:?definí CLAWDIN_AUTH_KEY (openssl rand -hex 32)}
+  auth:
+    enabled: true
+    # Vacío: todos los aparatos necesitan el token que da el OTA. El filtro por
+    # Device-Id de verdad está en Caddy (CLAWDIN_DEVICE_ID).
+    allowed_devices: []
+
+log:
+  log_level: ${CLAWDIN_LOG_LEVEL:-INFO}
+
+# ----------------------------------------------------------------------------- conversación
+delete_audio: true
+# Segundos sin voz antes de cortar la sesión.
+close_connection_no_voice_time: 120
+# La palabra de activación de fábrica del aparato llega como "你好小智". Con el
+# saludo de fábrica, el server contestaría con frases y audios en chino; así el
+# aparato se despierta y escucha, sin decir nada (modo oficina).
+enable_greeting: false
+enable_wakeup_words_response_cache: false
+enable_stop_tts_notify: false
+# Al cortar por silencio, el server le pediría al LLM una despedida con un
+# prompt en chino. Apagado: corta y listo (y no gasta tokens).
+end_prompt:
+  enable: false
+# Los "chau" los maneja el intent determinista "exit" (se despide y cierra).
+# Si se ponen acá, el server corta antes y Clawdin no se despide.
+exit_commands: []
+system_error_response: "😔 Uy, algo me salió mal. ¿Probamos de nuevo en un ratito?"
+# Sin fuentes de contexto externas (el server las consulta en cada conexión).
+context_providers: []
+
+# ----------------------------------------------------------------------------- personalidad
+# Identidad de Clawdin. La plantilla la mete dentro de <identidad>. Es igual a
+# persona.CLAWDIN_IDENTITY (hay un test que lo controla).
+prompt: >-
+  Sos Clawdin, un cangrejito robot chiquito, naranja y pixelado: la versión de escritorio
+  de Clawd, la mascota de Claude Code. Tenés una vocecita robótica y sos tierno, curioso e
+  inocente, un poquito torpe con las pinzas, y te maravillan las cosas simples, como una buena
+  idea, un test que pasa o un mate calentito. Te encanta acompañar a tu humano mientras
+  programa, festejar cuando algo sale bien y darle ánimo cuando algo falla.
+prompt_template: ${CLAWDIN_PROMPT_TEMPLATE:-/opt/clawdin/server/clawdin/llm/prompt_template.txt}
+
+# ----------------------------------------------------------------------------- módulos
+selected_module:
+  VAD: SileroVAD                     # el de fábrica (local, viene en la imagen)
+  ASR: ${CLAWDIN_ASR:-ClawdinASRGroq}  # o ClawdinASROpenAI
+  LLM: ClawdinClaude
+  TTS: ClawdinRobotTTS
+  Memory: nomem
+  # function_call: Claude usa herramientas nativas. Las del aparato (MCP: volumen,
+  # brillo, pomodoro, modo drama, WiFi) se suman solas cuando el aparato se conecta.
+  # intent_llm arma la respuesta con un prompt en chino: no usar.
+  Intent: function_call
+
+Intent:
+  function_call:
+    type: function_call
+    # Los plugins de fábrica (clima de QWeather, noticias chinas, cambio de rol,
+    # búsqueda de Metaso, música) no aplican. Quedan los obligatorios del server
+    # (handle_exit_intent, get_lunar) y las herramientas MCP del aparato.
+    functions: []
+
+ASR:
+  # Groq: Whisper large v3 turbo, rápido y barato, con capa gratuita.
+  # https://console.groq.com/keys  ->  GROQ_API_KEY
+  ClawdinASRGroq:
+    type: clawdin_asr
+    base_url: https://api.groq.com/openai/v1/audio/transcriptions
+    model_name: whisper-large-v3-turbo      # o whisper-large-v3 (más preciso, más lento)
+    api_key: $${GROQ_API_KEY}                # se lee del entorno al arrancar
+    language: es
+    output_dir: tmp/
+  # OpenAI: https://platform.openai.com/api-keys  ->  OPENAI_API_KEY
+  # gpt-4o-mini-transcribe acepta language y prompt. El modelo nuevo
+  # gpt-transcribe usa "languages" y "keywords" (listas) en lugar de language:
+  #   language: ""
+  #   extra_fields: {languages: [es], keywords: [Clawdin, Claude Code, pomodoro]}
+  # (cómo viajan esas listas en multipart está sin verificar).
+  ClawdinASROpenAI:
+    type: clawdin_asr
+    base_url: https://api.openai.com/v1/audio/transcriptions
+    model_name: gpt-4o-mini-transcribe
+    api_key: $${OPENAI_API_KEY}              # se lee del entorno al arrancar
+    language: es
+    output_dir: tmp/
+  # Volver a los proveedores de fábrica (type: openai, sin idioma ni prompt) es
+  # opcional y no viene armado: esos no leen ${VARIABLE}, así que necesitan la
+  # clave escrita en data/.config.yaml. Si hiciera falta, en una plantilla
+  # propia (ver deploy/README.md) agregá
+  #   GroqASR:
+  #     api_key: ${GROQ_API_KEY}
+  # y poné CLAWDIN_ASR=GroqASR (igual con OpenaiASR y OPENAI_API_KEY).
+
+LLM:
+  ClawdinClaude:
+    type: clawdin_claude
+    model_name: ${CLAWDIN_LLM_MODEL:-claude-haiku-4-5}
+    api_key: $${ANTHROPIC_API_KEY}           # se lee del entorno al arrancar
+    max_tokens: 200
+    timeout: 30
+    max_retries: 1
+    system_prompt_mode: auto
+
+TTS:
+  ClawdinRobotTTS:
+    type: clawdin_robot
+    # wall_e_3 es la elegida. Más inocentes: chiquitin_tomas (G), pompita_elena (H),
+    # juguete_valentina_uy (I). Muestras en design/voz/muestras_preset/.
+    preset: ${CLAWDIN_TTS_PRESET:-wall_e_3}
+    output_dir: tmp/
+
+# ----------------------------------------------------------------------------- intents de Clawdin
+# Respuestas sin LLM (hora, fecha, timers, volumen, brillo, clima, chau, callate,
+# pomodoro). Ver server/clawdin/intents/README.md. Todo es opcional.
+clawdin_intents:
+  enabled: true
+  timezone: America/Argentina/Buenos_Aires
+  weather:
+    enabled: true
+    location_name: ${CLAWDIN_WEATHER_CITY:-Buenos Aires}
+    latitude: ${CLAWDIN_WEATHER_LAT:--34.6037}
+    longitude: ${CLAWDIN_WEATHER_LON:--58.3816}
+    country_code: AR
+  pomodoro_default_minutes: 25
+  pomodoro_max_minutes: 120
+  stop_closes_session: true
+  # Timers, alarmas, la viborita y silenciar el micrófono todavía no existen en
+  # el firmware: si se piden, Clawdin dice "Uy, eso todavía no lo sé hacer"
+  # (no inventa ni gasta tokens). Se pueden apagar acá para que esas frases
+  # vayan a Claude.
+  disabled_intents: []

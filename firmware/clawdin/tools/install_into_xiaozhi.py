@@ -1,0 +1,198 @@
+"""Copies Clawdin into a xiaozhi-esp32 checkout and registers the board.
+
+    python install_into_xiaozhi.py <xiaozhi-esp32 checkout> [--dry-run]
+
+What it does (idempotent, safe to run again after updating Clawdin):
+  1. firmware/clawdin/{director,render,display,drivers,cmake} -> main/clawdin/
+  2. firmware/face/{include,src}                             -> main/clawdin_face/
+  3. firmware/clawdin/boards/clawdin-amoled-1.75             -> main/boards/clawdin-amoled-1.75/
+  4. main/CMakeLists.txt: adds the Clawdin branch to the board chain
+  5. main/Kconfig.projbuild: adds the two board types and enables device AEC for them
+
+The patched files keep their newline style (CRLF or LF). It refuses to touch a
+folder named third_party (D:\\clawdin\\third_party is the read-only reference
+copy) unless --force is given. Uses only the standard library.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CLAWDIN = os.path.dirname(HERE)
+FIRMWARE = os.path.dirname(CLAWDIN)
+FACE = os.path.join(FIRMWARE, "face")
+
+MARKER = "CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75"
+CRLF = "\r\n"
+LF = "\n"
+
+# One symbol per branch: scripts/build.py maps each CONFIG_BOARD_TYPE_* to its
+# BOARD_DIR by parsing these lines and rejects "A OR B" conditions.
+CMAKE_BRANCH = """elseif(CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75)
+    set(BOARD_DIR "clawdin-amoled-1.75")
+    set(BUILTIN_TEXT_FONT font_noto_sans_basic_30_4)
+    set(BUILTIN_ICON_FONT font_material_symbols_30_4)
+    set(DEFAULT_EMOJI_COLLECTION noto-color-emoji_64)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/clawdin/cmake/clawdin.cmake")
+elseif(CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75C)
+    set(BOARD_DIR "clawdin-amoled-1.75")
+    set(BUILTIN_TEXT_FONT font_noto_sans_basic_30_4)
+    set(BUILTIN_ICON_FONT font_material_symbols_30_4)
+    set(DEFAULT_EMOJI_COLLECTION noto-color-emoji_64)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/clawdin/cmake/clawdin.cmake")
+"""
+
+KCONFIG_ENTRIES = """    config BOARD_TYPE_CLAWDIN_AMOLED_1_75
+        bool "Clawdin (Waveshare ESP32-S3-Touch-AMOLED-1.75)"
+        depends on IDF_TARGET_ESP32S3
+    config BOARD_TYPE_CLAWDIN_AMOLED_1_75C
+        bool "Clawdin (Waveshare ESP32-S3-Touch-AMOLED-1.75C)"
+        depends on IDF_TARGET_ESP32S3
+"""
+
+AEC_ANCHOR = "BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C"
+AEC_ADDITION = " || BOARD_TYPE_CLAWDIN_AMOLED_1_75 || BOARD_TYPE_CLAWDIN_AMOLED_1_75C"
+
+
+def log(msg: str) -> None:
+    print(msg)
+
+
+def copy_tree(src: str, dst: str, dry: bool) -> None:
+    log(f"  copiar {src} -> {dst}")
+    if dry:
+        return
+    if os.path.exists(dst):
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+
+
+def read_text(path: str) -> tuple[str, str]:
+    """Returns the text with LF newlines and the file's own newline style."""
+    with open(path, encoding="utf-8", newline="") as f:
+        raw = f.read()
+    newline = CRLF if CRLF in raw else LF
+    return raw.replace(CRLF, LF), newline
+
+
+def write_text(path: str, text: str, newline: str) -> None:
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text.replace(LF, newline))
+
+
+def patch_cmake(text: str) -> tuple[str, str]:
+    if MARKER in text:
+        return text, "ya estaba"
+    anchor = "elseif(CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75)"
+    idx = text.find(anchor)
+    if idx < 0:
+        # Fallback: before the endif() that closes the board chain.
+        bd = text.find('message(FATAL_ERROR "The selected board does not define BOARD_DIR")')
+        if bd < 0:
+            raise RuntimeError("no encontre la cadena de placas en main/CMakeLists.txt")
+        idx = text.rfind("endif()", 0, bd)
+        if idx < 0:
+            raise RuntimeError("no encontre el endif() de la cadena de placas")
+    return text[:idx] + CMAKE_BRANCH + text[idx:], "agregada"
+
+
+def patch_kconfig(text: str) -> tuple[str, list[str]]:
+    notes = []
+    lines = text.splitlines(keepends=True)
+    if MARKER.replace("CONFIG_", "") not in text:
+        insert_at = None
+        for i, line in enumerate(lines):
+            if line.strip() == "config BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C":
+                j = i + 1
+                while j < len(lines) and lines[j].startswith("        "):
+                    j += 1
+                insert_at = j
+                break
+        if insert_at is None:
+            for i, line in enumerate(lines):
+                if line.strip() == "choice BOARD_TYPE":
+                    for j in range(i, len(lines)):
+                        if lines[j].strip() == "endchoice":
+                            insert_at = j
+                            break
+                    break
+        if insert_at is None:
+            raise RuntimeError("no encontre 'choice BOARD_TYPE' en main/Kconfig.projbuild")
+        lines[insert_at:insert_at] = [KCONFIG_ENTRIES]
+        notes.append("tipos de placa agregados")
+    else:
+        notes.append("tipos de placa: ya estaban")
+
+    text = "".join(lines)
+    start = text.find("config USE_DEVICE_AEC")
+    if start < 0:
+        notes.append("AVISO: no encontre USE_DEVICE_AEC")
+        return text, notes
+    end = text.find("help", start)
+    block = text[start:end]
+    if "BOARD_TYPE_CLAWDIN_AMOLED_1_75" in block:
+        notes.append("AEC: ya estaba")
+    elif AEC_ANCHOR in block:
+        # Only the first occurrence inside the depends list.
+        pos = block.find(AEC_ANCHOR) + len(AEC_ANCHOR)
+        block = block[:pos] + AEC_ADDITION + block[pos:]
+        text = text[:start] + block + text[end:]
+        notes.append("AEC habilitado para Clawdin")
+    else:
+        notes.append("AVISO: no pude agregar Clawdin a USE_DEVICE_AEC (hacelo a mano)")
+    return text, notes
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawTextHelpFormatter)
+    parser.add_argument("xiaozhi", help="carpeta del checkout de xiaozhi-esp32")
+    parser.add_argument("--dry-run", action="store_true", help="mostrar sin escribir")
+    parser.add_argument("--force", action="store_true", help="permitir una carpeta third_party")
+    args = parser.parse_args()
+
+    root = os.path.abspath(args.xiaozhi)
+    main_dir = os.path.join(root, "main")
+    if not os.path.isfile(os.path.join(main_dir, "CMakeLists.txt")):
+        log(f"No parece un checkout de xiaozhi-esp32: falta {os.path.join(main_dir, 'CMakeLists.txt')}")
+        return 2
+    parts = root.replace(os.sep, "/").lower().split("/")
+    if "third_party" in parts and not args.force:
+        log("Ese es el clon de referencia de solo lectura (third_party). Usa otro checkout.")
+        return 2
+    if not os.path.isfile(os.path.join(FACE, "include", "clawdin_face.h")):
+        log(f"Falta el motor de caras en {FACE}")
+        return 2
+
+    log("Copiando archivos:")
+    for sub in ("director", "render", "display", "drivers", "cmake"):
+        copy_tree(os.path.join(CLAWDIN, sub), os.path.join(main_dir, "clawdin", sub), args.dry_run)
+    for sub in ("include", "src"):
+        copy_tree(os.path.join(FACE, sub), os.path.join(main_dir, "clawdin_face", sub), args.dry_run)
+    copy_tree(os.path.join(CLAWDIN, "boards", "clawdin-amoled-1.75"),
+              os.path.join(main_dir, "boards", "clawdin-amoled-1.75"), args.dry_run)
+
+    cmake_path = os.path.join(main_dir, "CMakeLists.txt")
+    cmake, cmake_nl = read_text(cmake_path)
+    cmake, cmake_note = patch_cmake(cmake)
+    log(f"main/CMakeLists.txt: rama de Clawdin {cmake_note}")
+
+    kconfig_path = os.path.join(main_dir, "Kconfig.projbuild")
+    kconfig, kconfig_nl = read_text(kconfig_path)
+    kconfig, notes = patch_kconfig(kconfig)
+    for n in notes:
+        log(f"main/Kconfig.projbuild: {n}")
+
+    if not args.dry_run:
+        write_text(cmake_path, cmake, cmake_nl)
+        write_text(kconfig_path, kconfig, kconfig_nl)
+    log("Listo." if not args.dry_run else "Simulacion: no se escribio nada.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,19 @@
+--- a/main/xiaozhi-server/core/handle/intentHandler.py
++++ b/main/xiaozhi-server/core/handle/intentHandler.py
+@@ -36,6 +36,16 @@
+     # 检查是否是唤醒词
+     if await checkWakeupWords(conn, filtered_text):
+         return True
++
++    # >>> clawdin-intents (respuestas deterministas, cero tokens de LLM; ver clawdin/intents/README.md)
++    try:
++        from clawdin.intents.xiaozhi_hook import handle_clawdin_intent
++    except ImportError as _clawdin_err:
++        conn.logger.bind(tag=TAG).warning(f"clawdin.intents no disponible: {_clawdin_err}")
++    else:
++        if await handle_clawdin_intent(conn, text):
++            return True
++    # <<< clawdin-intents
+ 
+     if conn.intent_type == "function_call":
+         # 使用支持function calling的聊天方法,不再进行意图分析

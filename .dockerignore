@@ -1,0 +1,13 @@
+# Contexto de deploy/Dockerfile: sólo hacen falta server/ y deploy/.
+.git
+.venv
+third_party
+build
+firmware
+design
+docs
+**/__pycache__
+**/*.pyc
+deploy/.env
+**/.env
+server/tests

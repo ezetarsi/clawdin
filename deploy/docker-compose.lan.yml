@@ -1,0 +1,13 @@
+# Prueba en la red local, sin dominio ni TLS (no usar en un VPS público).
+#
+#   En deploy/.env:
+#     CLAWDIN_WEBSOCKET_URL=ws://<IP de esta máquina>:8000/xiaozhi/v1/
+#     CLAWDIN_DOMAIN=localhost
+#   docker compose -f docker-compose.yml -f docker-compose.lan.yml up -d --build xiaozhi
+#
+# En el firmware, la URL de OTA queda http://<IP de esta máquina>:8003/xiaozhi/ota/
+services:
+  xiaozhi:
+    ports:
+      - "8000:8000"
+      - "8003:8003"

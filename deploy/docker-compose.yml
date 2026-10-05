@@ -1,0 +1,71 @@
+# Servidor de voz de Clawdin en un VPS Linux.
+#
+#   cd deploy
+#   cp .env.example .env      # y completalo
+#   docker compose up -d --build
+#   docker compose logs -f xiaozhi
+#
+# Dos servicios:
+# - xiaozhi: el server oficial de xiaozhi (0.9.7) con los proveedores de Clawdin.
+#   No publica puertos: sólo lo ve Caddy por la red interna.
+# - caddy: TLS automático con Let's Encrypt (wss:// y https://) y filtro por
+#   Device-Id, así sólo tu Clawdin puede usar tus claves.
+#
+# Para probar en la red local sin dominio ni TLS, ver docker-compose.lan.yml.
+name: clawdin
+
+services:
+  xiaozhi:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        XIAOZHI_IMAGE: ${XIAOZHI_IMAGE:-ghcr.io/xinnan-tech/xiaozhi-esp32-server:server_0.9.7}
+    image: clawdin-xiaozhi:local
+    container_name: clawdin-xiaozhi
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TZ: America/Argentina/Buenos_Aires
+    expose:
+      - "8000"   # websocket /xiaozhi/v1/
+      - "8003"   # http: OTA /xiaozhi/ota/
+    volumes:
+      # data/.config.yaml se vuelve a generar en cada arranque; acá quedan además
+      # los binarios de OTA (data/bin) y lo que el server guarde.
+      - xiaozhi-data:/opt/xiaozhi-esp32-server/data
+      # Logs del server (tmp/server.log).
+      - xiaozhi-tmp:/opt/xiaozhi-esp32-server/tmp
+      # Para usar tu propia plantilla en vez de server/config.example.yaml:
+      # - ./config.yaml:/opt/clawdin/config.custom.yaml:ro
+      # y en el .env: CLAWDIN_CONFIG_TEMPLATE=/opt/clawdin/config.custom.yaml
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2
+    container_name: clawdin-caddy
+    restart: unless-stopped
+    depends_on:
+      - xiaozhi
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      CLAWDIN_DOMAIN: ${CLAWDIN_DOMAIN:?definí CLAWDIN_DOMAIN en deploy/.env}
+      # Vacío = cualquier aparato que mande Device-Id (útil la primera vez, para ver la MAC en el log).
+      CLAWDIN_DEVICE_ID: ${CLAWDIN_DEVICE_ID:-*}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  xiaozhi-data:
+  xiaozhi-tmp:
+  caddy-data:
+  caddy-config:

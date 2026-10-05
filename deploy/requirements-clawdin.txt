@@ -1,0 +1,8 @@
+# Lo que Clawdin le agrega a la imagen oficial de xiaozhi-esp32-server (Python 3.10).
+# Se instala con las versiones de upstream como restricción (-c requirements.txt),
+# así no se cambia numpy, httpx ni nada de lo que ya trae el server.
+#
+# anthropic: SDK de Claude (clawdin/llm). Es la versión con la que pasaron los tests.
+anthropic==1.11.0
+# pedalboard: efecto de robotito y decodificación de MP3 (clawdin/tts).
+pedalboard==0.9.25

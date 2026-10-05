@@ -1,0 +1,34 @@
+# Proxy con TLS para el server de Clawdin (Caddy 2).
+#
+# - Certificado de Let's Encrypt automático para CLAWDIN_DOMAIN (el DNS tiene que
+#   apuntar al VPS y los puertos 80 y 443 tienen que estar abiertos).
+# - wss://<dominio>/xiaozhi/v1/  ->  xiaozhi:8000 (websocket; Caddy lo proxea solo)
+# - https://<dominio>/xiaozhi/ota/ ->  xiaozhi:8003 (el aparato pide acá la URL del websocket)
+# - Todo lo demás: 404.
+#
+# Filtro por aparato: el firmware de xiaozhi manda el encabezado Device-Id (su MAC,
+# por ejemplo aa:bb:cc:dd:ee:ff) en el OTA y en el websocket. Si CLAWDIN_DEVICE_ID
+# es "*" (el default), pasa cualquier pedido que lo traiga; poné la MAC de tu Clawdin
+# para que nadie más pueda usar tus claves. Para más de un aparato, agregá otra
+# línea "header Device-Id <mac>" dentro del bloque "not" (se combinan con O).
+#
+# Las variables {$...} las reemplaza Caddy al leer el archivo (vienen del
+# environment del servicio en docker-compose.yml).
+
+{$CLAWDIN_DOMAIN} {
+	@desconocido {
+		not {
+			header Device-Id {$CLAWDIN_DEVICE_ID}
+		}
+	}
+
+	# route respeta el orden escrito: primero el filtro, después el proxy.
+	route {
+		respond @desconocido 404
+
+		reverse_proxy /xiaozhi/v1* xiaozhi:8000
+		reverse_proxy /xiaozhi/ota* xiaozhi:8003
+
+		respond 404
+	}
+}

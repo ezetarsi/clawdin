@@ -1,0 +1,6 @@
+# Lo que corre dentro de Linux tiene que tener finales de línea LF aunque se clone en Windows.
+*.sh text eol=lf
+deploy/Dockerfile text eol=lf
+deploy/Caddyfile text eol=lf
+deploy/*.yml text eol=lf
+deploy/.env.example text eol=lf

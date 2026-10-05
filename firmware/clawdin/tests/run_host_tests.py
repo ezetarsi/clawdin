@@ -1,0 +1,85 @@
+"""Builds and runs the host tests of firmware/clawdin with zig's clang (C++17).
+
+Usage (from anywhere):
+    D:\\clawdin\\.venv\\Scripts\\python.exe D:\\clawdin\\firmware\\clawdin\\tests\\run_host_tests.py
+
+Outputs go to <repo>/build/clawdin-firmware. When the face engine sources are
+present (firmware/face/include/clawdin_face.h plus firmware/face/src/*.cc) an
+extra integration test renders every gesture through the FrameCompositor.
+"""
+
+from __future__ import annotations
+
+import glob
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CLAWDIN = os.path.dirname(HERE)
+FIRMWARE = os.path.dirname(CLAWDIN)
+REPO = os.path.dirname(FIRMWARE)
+OUT = os.path.join(REPO, "build", "clawdin-firmware")
+
+SOURCES = [
+    os.path.join(CLAWDIN, "director", "gesture_director.cc"),
+    os.path.join(CLAWDIN, "director", "destructive_command.cc"),
+    os.path.join(CLAWDIN, "director", "motion_classifier.cc"),
+    os.path.join(CLAWDIN, "render", "frame_compositor.cc"),
+    os.path.join(CLAWDIN, "render", "pixel_font.cc"),
+    os.path.join(HERE, "test_main.cc"),
+    os.path.join(HERE, "test_director.cc"),
+    os.path.join(HERE, "test_destructive.cc"),
+    os.path.join(HERE, "test_motion.cc"),
+    os.path.join(HERE, "test_compositor.cc"),
+]
+
+INCLUDES = [
+    os.path.join(CLAWDIN, "director"),
+    os.path.join(CLAWDIN, "render"),
+    HERE,
+]
+
+
+def face_sources() -> list[str]:
+    header = os.path.join(FIRMWARE, "face", "include", "clawdin_face.h")
+    if not os.path.exists(header):
+        return []
+    srcs = sorted(glob.glob(os.path.join(FIRMWARE, "face", "src", "**", "*.cc"), recursive=True))
+    srcs += sorted(glob.glob(os.path.join(FIRMWARE, "face", "src", "**", "*.cpp"), recursive=True))
+    return srcs
+
+
+def main() -> int:
+    os.makedirs(OUT, exist_ok=True)
+    exe = os.path.join(OUT, "clawdin_host_tests.exe" if os.name == "nt" else "clawdin_host_tests")
+    cmd = [sys.executable, "-m", "ziglang", "c++", "-std=c++17", "-O2", "-w"]
+    srcs = list(SOURCES)
+    extra = face_sources()
+    if extra:
+        print("Motor de caras encontrado: se agrega la prueba de integracion.")
+        srcs.append(os.path.join(HERE, "test_face_integration.cc"))
+        srcs.append(os.path.join(CLAWDIN, "display", "face_bridge.cc"))
+        srcs += extra
+        cmd += [
+            "-ffp-contract=off",
+            "-I", os.path.join(FIRMWARE, "face", "include"),
+            "-I", os.path.join(CLAWDIN, "display"),
+            "-DCLAWDIN_HAVE_FACE=1",
+        ]
+    else:
+        print("Motor de caras no encontrado: se omite la prueba de integracion.")
+    for inc in INCLUDES:
+        cmd += ["-I", inc]
+    cmd += srcs + ["-o", exe]
+    print("Compilando...")
+    build = subprocess.run(cmd, cwd=OUT)
+    if build.returncode != 0:
+        print("La compilacion fallo.")
+        return build.returncode
+    print("Ejecutando", exe)
+    return subprocess.run([exe], cwd=OUT).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())
