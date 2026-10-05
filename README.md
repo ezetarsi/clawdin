@@ -15,13 +15,19 @@ Clawdin es Clawd, el cangrejito naranja pixelado de Claude Code, hecho mascota d
       │          Chrome o Edge, con el firmware que compila GitHub Actions
       │ BLE "Claude Clawdin"
    Claude Desktop (Claude Code): estado, permisos, tokens
+
+   Claude Code (hooks en tu PC) ──TLS──▶ broker MQTT (EMQX / HiveMQ) ◀──MQTT TLS── Clawdin (WiFi)
+      permisos y avisos lejos de la compu, firmados con HMAC
+
+   navegador (Hablar) ──wss /api/voice/ws──▶ Studio ──red interna──▶ servidor de voz
+      charlar con Clawdin sin la placa
 ```
 
-El detalle de cada flujo está en [docs/arquitectura.md](docs/arquitectura.md).
+El detalle de cada flujo está en [docs/arquitectura.md](docs/arquitectura.md); el relay por MQTT en [docs/relay.md](docs/relay.md) y Hablar en [docs/hablar.md](docs/hablar.md).
 
 ## Estado
 
-**Todo lo de este repo pasa sus tests en la PC; nada corrió todavía en la placa, en un VPS ni en GitHub Actions.** No hay ESP-IDF instalado en esta máquina, ni Docker, ni claves de API, ni placa. La capa BLE con Claude Desktop está probada en la PC con un simulador; falta la placa.
+**Todo lo de este repo pasa sus tests en la PC; nada corrió todavía en la placa, en un VPS ni en GitHub Actions.** No hay ESP-IDF instalado en esta máquina, ni Docker, ni claves de API, ni placa. La capa BLE con Claude Desktop, el relay de Claude Code por MQTT y Hablar están probados en la PC (con un simulador de Claude Desktop, un broker falso y un xiaozhi falso), y las piezas impresas, verificadas por código; falta la placa, un broker de verdad y el VPS.
 
 | Pieza | Estado |
 |---|---|
@@ -35,6 +41,9 @@ El detalle de cada flujo está en [docs/arquitectura.md](docs/arquitectura.md).
 | Reconocimiento de voz (Whisper en Groq u OpenAI) | Probado contra un servidor HTTP local; falta con clave. |
 | Deploy (Docker Compose + Caddy) | Validado por tests (servicios, volúmenes, rutas de Caddy, imagen, variables); la CI valida la sintaxis con `docker compose config` y `caddy validate`. No se ejecutó. |
 | BLE con Claude Desktop | Protocolo, seguridad y flujo de permisos probados en la PC (con el director de verdad y un simulador de Claude Desktop); falta la placa. [docs/ble.md](docs/ble.md) |
+| Relay de Claude Code por MQTT | Hooks, protocolo firmado y núcleo del aparato probados en la PC con un broker falso y un Clawdin de mentira; falta la placa y un broker real. [docs/relay.md](docs/relay.md) |
+| Hablar (Studio) | Probado con `dev_server.mjs` y contra un xiaozhi falso con el código real de autenticación de xiaozhi-server; falta el VPS. [docs/hablar.md](docs/hablar.md) |
+| Piezas impresas (puck y dock) | Diseñadas y verificadas por código (mallas, holguras, paredes, estabilidad); falta imprimirlas y medir. [design/3d/README.md](design/3d/README.md) |
 
 ## Mapa de carpetas
 
@@ -44,9 +53,9 @@ El detalle de cada flujo está en [docs/arquitectura.md](docs/arquitectura.md).
 | `design/3d/` | Piezas impresas en 3D hechas por código: el domo trasero del puck, el dock-cangrejo y piezas de prueba (STL, 3MF, renders, armado y cableado). Ver su [README](design/3d/README.md). |
 | `design/voz/` | `generar_muestras.py` (el script con el que se eligió la voz), `muestras/` (las originales) y `muestras_preset/` (los 10 presets del proveedor; son las que se escuchan en el Studio). |
 | `firmware/face/` | Motor de caras en C++17 portable, sin memoria dinámica. Ver su [README](firmware/face/README.md). |
-| `firmware/clawdin/` | Integración con [xiaozhi-esp32](https://github.com/78/xiaozhi-esp32): director de gestos, dibujo, placa `clawdin-amoled-1.75`, instalador. Ver su [README](firmware/clawdin/README.md). |
+| `firmware/clawdin/` | Integración con [xiaozhi-esp32](https://github.com/78/xiaozhi-esp32): director de gestos, dibujo, placa `clawdin-amoled-1.75`, capa BLE, relay por MQTT, instalador. Ver su [README](firmware/clawdin/README.md). |
 | `studio/` | **Clawdin Studio**: la página web (HTML, CSS y módulos de JavaScript, sin build). [README](studio/README.md) |
-| `server/clawdin/studio_api/` | La API del Studio (aiohttp): token, firmware y OTA, voces. También sirve la página. [README](server/clawdin/studio_api/README.md) |
+| `server/clawdin/studio_api/` | La API del Studio (aiohttp): token, firmware y OTA, voces y el puente de Hablar con el server de voz. También sirve la página. [README](server/clawdin/studio_api/README.md) |
 | `server/clawdin/llm/` | Proveedor de Claude para xiaozhi-server y la persona de Clawdin. [README](server/clawdin/llm/README.md) |
 | `server/clawdin/tts/` | La voz de robotito (lee la voz elegida en el Studio en cada frase). [README](server/clawdin/tts/README.md) |
 | `server/clawdin/asr/` | Whisper en la nube con idioma y vocabulario de Clawdin. [README](server/clawdin/asr/README.md) |
@@ -57,7 +66,7 @@ El detalle de cada flujo está en [docs/arquitectura.md](docs/arquitectura.md).
 | `deploy/` | Docker Compose (server de voz, Studio, Caddy), `Caddyfile`, `.env.example` y la guía del VPS. [README](deploy/README.md) |
 | `.github/workflows/` | `firmware.yml` (compila el firmware y publica las versiones) y `tests.yml` (todos los tests en Linux). |
 | `tools/ci/` | Los scripts de la compilación en GitHub Actions y sus tests. [README](tools/ci/README.md) |
-| `docs/` | [Arquitectura y flujos de datos](docs/arquitectura.md), [BLE con Claude Desktop](docs/ble.md) y [relay por MQTT](docs/relay.md). |
+| `docs/` | [Arquitectura y flujos de datos](docs/arquitectura.md), [BLE con Claude Desktop](docs/ble.md), [relay por MQTT](docs/relay.md) y [Hablar desde el navegador](docs/hablar.md). |
 | `tools/ble/` | `buddy_sim.py`: hace de Claude Desktop por BLE para probar la placa. |
 | `tools/relay/` | El relay de Claude Code por MQTT: hooks, instalador y prueba sin placa. Ver [docs/relay.md](docs/relay.md). |
 | `tools/` | `run_tests.ps1`, `run_tests.sh` y `run_tests.py`: todos los tests de una. |
@@ -72,12 +81,13 @@ Clawdin Studio es la página web que sirve el propio VPS, en `https://<tu domini
 |---|---|
 | Inicio | La carita animada, si el servidor anda, qué versión se ofrece por OTA y qué voz está activa. |
 | Firmware | Instalar el firmware por USB desde el navegador, con consola de lo que pasa y ayuda para el modo BOOT. |
-| Consola | El monitor serie de Clawdin en vivo (pausa, guardar en .txt, reiniciar la placa). |
+| Consola | El monitor serie de Clawdin en vivo (pausa, guardar en .txt, reiniciar la placa) y **Mandar a la placa**: la línea que configura el relay de Claude Code ([docs/relay.md](docs/relay.md)). |
 | Actualizaciones | Las versiones publicadas con su changelog, subir un build de GitHub Actions y elegir cuál baja Clawdin por WiFi. |
 | Voz | Escuchar las muestras de los 10 presets y elegir la activa (por defecto `timido_tomas`). Vale desde la frase siguiente, sin reiniciar nada. |
+| Hablar | Charlar con Clawdin sin la placa: mantener apretado para hablar, la transcripción y la carita reaccionando. Gasta las claves de Groq (u OpenAI) y Anthropic. [docs/hablar.md](docs/hablar.md) |
 | Personalidad y horarios, Dispositivo, Redes WiFi | Próximamente (v2): por ahora son páginas que cuentan qué va a haber. |
 
-**Cómo se entra:** abrí `https://<tu dominio>/` y pegá el token del Studio (`STUDIO_TOKEN` del `deploy/.env` del VPS). Queda guardado sólo en esa pestaña (`sessionStorage`) y viaja únicamente a `/api`. Todo lo que cambia algo (subir firmware, elegir el OTA, cambiar la voz) pide ese token; 10 intentos fallidos en 10 minutos bloquean a quien los hizo. La página y las muestras de voz son públicas y de sólo lectura. Los binarios del firmware se bajan sin token (ESP Web Tools no manda encabezados), pero en una ruta con una clave que sólo da la lista de versiones (con token); los datos de cada versión (changelog, commits) sólo salen de la API. El firmware no lleva claves. La página no carga código de terceros salvo ESP Web Tools (plan B del instalador, sólo si lo pedís); esptool-js va copiado en `studio/vendor`.
+**Cómo se entra:** abrí `https://<tu dominio>/` y pegá el token del Studio (`STUDIO_TOKEN` del `deploy/.env` del VPS). Queda guardado sólo en esa pestaña (`sessionStorage`) y viaja únicamente a `/api`. Todo lo que cambia algo (subir firmware, elegir el OTA, cambiar la voz) y charlar en Hablar (gasta claves) pide ese token; 10 intentos fallidos en 10 minutos bloquean a quien los hizo. La página y las muestras de voz son públicas y de sólo lectura. Los binarios del firmware se bajan sin token (ESP Web Tools no manda encabezados), pero en una ruta con una clave que sólo da la lista de versiones (con token); los datos de cada versión (changelog, commits) sólo salen de la API. El firmware no lleva claves. La página no carga código de terceros salvo ESP Web Tools (plan B del instalador, sólo si lo pedís); esptool-js va copiado en `studio/vendor`.
 
 Para probar la interfaz en la PC sin VPS: `node studio/tools/dev_server.mjs` (una API de mentira en `http://127.0.0.1:5180/`; el token sale en la consola).
 
@@ -109,7 +119,7 @@ Con el VPS ya andando (ver [deploy/README.md](deploy/README.md)) y un build en G
 5. **WiFi.** La primera vez Clawdin no conoce ninguna red: crea la suya (`Xiaozhi-XXXX`) y muestra un cartel. Conectá el teléfono a esa red y completá la página que se abre (o entrá a la dirección que dice el cartel, normalmente `http://192.168.4.1`). Esto es de xiaozhi y está sin probar con la placa.
 6. **Cerrá el servidor a tu Clawdin.** Al terminar de instalar, el Studio muestra la MAC de la placa. Ponela en `CLAWDIN_DEVICE_ID` del `deploy/.env` y `docker compose up -d` en el VPS: desde ahí sólo tu Clawdin puede hablar con el servidor.
 
-La imagen completa deja la memoria como recién grabada: se borran el WiFi guardado y lo que Clawdin recuerda (tokens, modo). Por eso, una vez instalado, las actualizaciones van por OTA. También se puede grabar un `…-merged-….bin` de la compu sin subirlo (*Firmware → Opciones avanzadas*).
+La imagen completa deja la memoria como recién grabada: se borran el WiFi guardado, lo que Clawdin recuerda (tokens, modo), los emparejamientos BLE con Claude Desktop y la configuración del relay. Después de grabarla hay que sacar "Claude Clawdin" de la configuración de Bluetooth de la compu y emparejar de nuevo ([docs/ble.md](docs/ble.md#emparejar)), y volver a mandar la línea del relay ([docs/relay.md](docs/relay.md#3-clawdin)). Por eso, una vez instalado, las actualizaciones van por OTA. También se puede grabar un `…-merged-….bin` de la compu sin subirlo (*Firmware → Opciones avanzadas*).
 
 ## Actualizaciones por OTA
 
@@ -129,10 +139,10 @@ Lo que conviene saber:
 
 ## Arranque rápido (en la PC, sin placa)
 
-Requisitos: Python 3.12 con el venv del repo en `.venv` (las versiones están en `tools/ci/requirements-dev.txt`: pytest, numpy, pedalboard, edge-tts, anthropic, pyyaml, aiohttp, ziglang) y Node 22.2 o más nuevo.
+Requisitos: Python 3.12 con el venv del repo en `.venv` (las versiones están en `tools/ci/requirements-dev.txt`: pytest, numpy, pedalboard, edge-tts, anthropic, pyyaml, aiohttp, ziglang, manifold3d) y Node 22.2 o más nuevo.
 
 ```powershell
-# Todos los tests (unos tres minutos)
+# Todos los tests (unos cinco minutos)
 powershell -ExecutionPolicy Bypass -File D:\clawdin\tools\run_tests.ps1
 # o sólo algunas suites
 powershell -ExecutionPolicy Bypass -File D:\clawdin\tools\run_tests.ps1 -Only server,studio
@@ -158,7 +168,9 @@ Otras cosas para probar sin la placa:
 4. **La variable `CLAWDIN_OTA_URL` y el secret `CLAWDIN_SIGNING_KEY` en GitHub** (ver "Firmware: dónde están los builds"; guardá una copia de la clave fuera de GitHub) y un primer build: un tag `v0.1.0` o *Run workflow*. Revisá la primera corrida: es la primera vez que el firmware se compila con ESP-IDF de verdad, y la primera vez firmado.
 5. **Instalar por USB desde el Studio** y cerrar el servidor a tu Clawdin con su MAC (ver "La primera instalación").
 6. **Modo desarrollador de Claude Desktop** y emparejar Clawdin: Help → Troubleshooting → Enable Developer Mode, después Developer → Open Hardware Buddy… → Connect → "Claude Clawdin" y escribí la clave que muestra la pantalla. Ver [docs/ble.md](docs/ble.md).
-7. **Elegir la voz** en la sección *Voz* del Studio. La de fábrica es `timido_tomas` (F, el tímido); si querés algo más inocente para un cangrejito, probá G (`chiquitin_tomas`), H (`pompita_elena`) e I (`juguete_valentina_uy`). Si ninguna te convence, se pueden armar más: cada preset es un puñado de números en `server/clawdin/tts/robot_voice.py`.
+7. **(Opcional) El relay de Claude Code por MQTT**, para aprobar permisos lejos de la compu: un broker (EMQX o HiveMQ, plan gratis), `install_relay.py` en la PC y la línea del aparato por la *Consola* del Studio. Paso a paso en [docs/relay.md](docs/relay.md#instalación-paso-a-paso-windows).
+8. **Imprimir y armar el puck y el dock** (opcional; Clawdin anda sin ellos): las piezas, el material y el cableado están en [design/3d/README.md](design/3d/README.md). Primero las piezas de prueba, para medir.
+9. **Elegir la voz** en la sección *Voz* del Studio. La de fábrica es `timido_tomas` (F, el tímido); si querés algo más inocente para un cangrejito, probá G (`chiquitin_tomas`), H (`pompita_elena`) e I (`juguete_valentina_uy`). Si ninguna te convence, se pueden armar más: cada preset es un puñado de números en `server/clawdin/tts/robot_voice.py`.
 
 Ninguna clave va en el repo: todas se leen del entorno (`deploy/.env`, que está en `.gitignore`). Un test (`tools/ci/tests/test_repo.py`) revisa que nada de lo que se subiría a git tenga claves, binarios generados o archivos de más de 5 MB.
 
@@ -176,8 +188,10 @@ Lo que está hecho y probado en la PC:
 - Voz de robotito tipo Wall-E y Whisper en la nube con idioma y vocabulario de Clawdin.
 - Permisos de Claude Code en el director: aprobar girando 180° o más en sentido horario por el anillo, rechazar deslizando hacia abajo o con BOOT 1 s, 30 s de espera, comandos destructivos sólo desde la compu. El nivel n se alcanza con 50.000 × n tokens de salida acumulados, como mucho 2 festejos completos por día, gesto cuando falla un comando.
 - Servidor listo para desplegar con Docker y TLS.
-- **Clawdin Studio**: instalar por USB desde el navegador, consola serie, actualizaciones por OTA desde el propio servidor y elegir la voz.
+- **Clawdin Studio**: instalar por USB desde el navegador, consola serie, actualizaciones por OTA desde el propio servidor, elegir la voz y charlar con Clawdin sin la placa (Hablar).
 - **Firmware compilado en GitHub Actions**, con versión, changelog y releases.
+- **Claude Code en el aparato**, por dos caminos: BLE con Claude Desktop (Hardware Buddy) y, lejos de la compu, el relay por MQTT con TLS y HMAC.
+- **El puck y el dock impresos en 3D**, diseñados por código (falta imprimirlos).
 
 Para despertarlo, por ahora: un toque corto en BOOT o la palabra de fábrica de xiaozhi, "ni hao Xiaozhi" (你好小智). "Hola Clawdin" necesita un modelo propio (v3).
 
@@ -186,6 +200,10 @@ Lo que falta para cerrar v1:
 - La primera compilación en GitHub Actions y probar en la placa (panel, táctil, IMU, AXP2101, rendimiento con el audio).
 - Desplegar el servidor y el Studio y probarlos con claves reales (latencia de punta a punta, voz real, persona de Claude, grabar por USB, un OTA completo).
 - Probar con la placa la capa BLE "Claude Clawdin" con Claude Desktop (la lista está en [docs/ble.md](docs/ble.md#probar-con-la-placa)).
+- Probar el relay con la placa y un broker real ([docs/relay.md](docs/relay.md#probar-con-la-placa)).
+- Probar Hablar con el server de voz de verdad ([docs/hablar.md](docs/hablar.md#probar-con-la-placa)).
+- Imprimir y armar el puck y el dock, y medir lo estimado ([design/3d/README.md](design/3d/README.md#probar-con-la-placa)).
+- Leer el VL53L0X del dock (IO17/IO18) en el firmware: hoy el dock sólo se detecta por VBUS.
 - Elegir la voz definitiva (ahora se cambia desde el Studio).
 
 ### v2: más cosas que hacer con él
@@ -201,7 +219,6 @@ Lo que falta para cerrar v1:
 ### v3: más Clawdin
 
 - Palabra de activación "Hola Clawdin" (entrenar un modelo propio; hoy queda la de fábrica).
-- Una figura impresa en 3D que haga de cuerpo y de dock.
 - Notificaciones desde el teléfono Android.
 - Respuestas sin internet para lo básico cuando el VPS no está.
 
@@ -211,16 +228,16 @@ Lo que falta para cerrar v1:
 
 | Suite | Qué prueba |
 |---|---|
-| `server` | pytest de `server/tests`: LLM, TTS, ASR, intents, deploy, la integración con el código real de xiaozhi-server (cargador de config, `initialize_modules`, `PromptManager`, parche de intents, OTA), la API del Studio y su contrato con la página (el código de `studio/js` en Node contra la API de verdad) |
+| `server` | pytest de `server/tests`: LLM, TTS, ASR, intents, deploy, la integración con el código real de xiaozhi-server (cargador de config, `initialize_modules`, `PromptManager`, parche de intents, OTA), la API del Studio, el puente de Hablar y su contrato con la página (el código de `studio/js` en Node contra la API de verdad) |
 | `mockup` | Los 40 gestos del mockup en los dos estilos; `index.html` en sync |
 | `face` | Motor de caras: build estricto, API y paridad con el mockup |
-| `fw-host` | Director, comandos destructivos, clasificador de movimiento, compositor e integración con el motor |
+| `fw-host` | Director, comandos destructivos, clasificador de movimiento, compositor, integración con el motor, el núcleo BLE y el del relay |
 | `fw-esp` | Las fuentes para el ESP32 compilan contra los headers reales de xiaozhi (con stubs de ESP-IDF) |
 | `fw-install` | El instalador del firmware en una copia de xiaozhi-esp32 y su `scripts/build.py` |
-| `studio` | La página del Studio en Node: cliente de la API, vistas, consola serie con un puerto falso, instalador con un esptool falso, zip, MD5, imágenes de ESP-IDF |
-| `relay` | `tools/relay/tests`: el hook de Claude Code contra un broker MQTT falso y un Clawdin de mentira, el cliente MQTT, el protocolo firmado y el instalador ([docs/relay.md](docs/relay.md)) |
-| `cad` | `design/3d/tests`: las piezas impresas (mallas cerradas, cama, holguras, paredes, voladizos, estabilidad, STL en sync); usa `design/3d/.venv` si existe |
+| `studio` | La página del Studio en Node: cliente de la API, vistas, consola serie con un puerto falso, instalador con un esptool falso, Hablar, zip, MD5, imágenes de ESP-IDF |
 | `ci` | `tools/ci/tests`: armado de xiaozhi con Clawdin, compilación con un ESP-IDF de mentira, versión y paquete, de la CI al OTA pasando por el Studio, workflows, y lo que se subiría a git |
+| `relay` | `tools/relay/tests`: el hook de Claude Code contra un broker MQTT falso y un Clawdin de mentira, el cliente MQTT, el protocolo firmado y el instalador ([docs/relay.md](docs/relay.md)) |
 | `ble` | La capa BLE con Claude Desktop (`docs/ble.md`): `buddy_sim.py` contra el núcleo del firmware, UUIDs, config de las placas y lugar en la partición |
+| `cad` | `design/3d/tests`: las piezas impresas (mallas cerradas, cama, holguras, paredes, voladizos, estabilidad, STL en sync); usa `design/3d/.venv` si existe |
 
 Lo que no cubren: nada que necesite ESP-IDF de verdad, la placa, Docker, un VPS, GitHub Actions o claves reales.

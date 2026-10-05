@@ -106,6 +106,12 @@ grep -q "^CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y" sdkconfig ||
 if grep -q "the relay is built without MQTT" "$LOG"; then
     die "el relay se compiló sin esp-mqtt (mqtt_client.h): sumá mqtt a los requisitos de main"
 fi
+# Con la REPL de ESP-IDF la línea del relay llega cortada (su buffer de 256
+# bytes por USB-Serial-JTAG) y vuelve con eco: tiene que salir con la consola
+# propia del relay (relay_esp.cc, StartConsole).
+if grep -q "the console runs on ESP-IDF's REPL" "$LOG"; then
+    die "el relay se compiló sin driver/usb_serial_jtag.h: sumá esp_driver_usb_serial_jtag a los requisitos de main"
+fi
 # La versión que el aparato informa (y compara) en el OTA sale de PROJECT_VER.
 if [ -n "$EXPECTED_VERSION" ]; then
     built_version="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["project_version"])' build/project_description.json)"

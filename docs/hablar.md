@@ -17,6 +17,7 @@ Si negaste el micrófono, la página explica cómo habilitarlo: el candado (o el
 
 - **Chrome o Edge** actualizados: usa WebCodecs (`AudioEncoder` y `AudioDecoder` con Opus), AudioWorklet y `getUserMedia`. Si al navegador le falta algo (o no codifica Opus a 16 kHz), la página lo detecta y lo avisa.
 - **Una página segura**: `https://` (como queda detrás de Caddy) o `http://localhost`. Desde otra compu de la red por `http://<IP>:8080` el navegador no deja usar el micrófono.
+- **Un proxy que pase el WebSocket**: Caddy lo hace solo. Detrás de otro proxy, `/api/voice/ws` necesita el upgrade de WebSocket y un timeout de lectura de más de una hora (el ejemplo de nginx de [deploy/README.md](../deploy/README.md#tls-con-nginx-en-vez-de-caddy) lo trae); si no, la página dice "No pude abrir la conexión de voz con el Studio".
 - **El server de voz andando** con sus claves en `deploy/.env`: `GROQ_API_KEY` (u `OPENAI_API_KEY` con `CLAWDIN_ASR=ClawdinASROpenAI`) para entender lo que decís y `ANTHROPIC_API_KEY` para contestar. Si xiaozhi no está o no acepta la conexión, la charla se corta con "No pude conectar con el servidor de voz".
 - Nada más en el deploy: el Studio entra a xiaozhi por la red interna de Docker con los valores de fábrica (abajo).
 

@@ -46,6 +46,7 @@ void RelayBuddyAdapter::NeedsYou() {
 }
 
 void RelayBuddyAdapter::TurnDone() {
+    if (BleOwnsDirector()) return;
     if (target_ != nullptr) target_->TurnCompleted();
     waiting_ = false;
     Send();
@@ -58,8 +59,14 @@ void RelayBuddyAdapter::HandOver() {
     waiting_ = false;
 }
 
+bool RelayBuddyAdapter::BleOwnsDirector() {
+    if (!ble_alive_ || !ble_alive_()) return false;
+    HandOver();  // RelayCore hands over too as soon as it sees the BLE link
+    return true;
+}
+
 void RelayBuddyAdapter::Send() {
-    if (target_ == nullptr) return;
+    if (target_ == nullptr || BleOwnsDirector()) return;
     BuddyHeartbeat hb;
     const bool anything = has_prompt_ || waiting_;
     hb.total = anything ? 1 : 0;

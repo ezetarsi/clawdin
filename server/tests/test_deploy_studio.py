@@ -168,6 +168,31 @@ def test_caddy_routes_everything_through_one_domain():
     assert set(SERVICES["caddy"]["depends_on"]) == {"xiaozhi", "studio"}
 
 
+def test_the_nginx_example_passes_hablars_websocket():
+    """Con el nginx de la guía, /api/voice/ws tiene que llegar al Studio como WebSocket.
+
+    Sin el Upgrade, el Studio recibe un GET común y contesta 400 (Hablar no anda
+    nunca); con el timeout por defecto (60 s) nginx cortaría una charla callada.
+    """
+    readme = (DEPLOY / "README.md").read_text(encoding="utf-8")
+    nginx = re.search(r"```nginx\n(.*?)```", readme, flags=re.DOTALL).group(1)
+    match = re.search(r"location = /api/voice/ws \{(.*?)\n    \}", nginx, flags=re.DOTALL)
+    assert match, "falta el location de Hablar en el ejemplo de nginx"
+    block = match.group(1)
+    studio_port = SERVICES["studio"]["expose"][0]
+    assert f"proxy_pass http://127.0.0.1:{studio_port};" in block
+    assert "proxy_http_version 1.1;" in block
+    assert "proxy_set_header Upgrade $http_upgrade;" in block
+    assert 'proxy_set_header Connection "upgrade";' in block
+    assert "proxy_set_header X-Forwarded-For $remote_addr;" in block
+    max_seconds = 3600  # el tope de STUDIO_VOICE_MAX_SECONDS (config.py)
+    for directive in ("proxy_read_timeout", "proxy_send_timeout"):
+        seconds = int(re.search(directive + r" (\d+)s;", block).group(1))
+        assert seconds > max_seconds, directive
+    # Va antes del "location /" del Studio (más prolijo; nginx igual prefiere el "=").
+    assert nginx.index("location = /api/voice/ws") < nginx.index("location / {")
+
+
 def test_the_firmware_download_does_not_send_device_id():
     """Por qué existe la excepción del Caddyfile: Ota::Upgrade no manda Device-Id."""
     if not UPSTREAM_OTA_CC.is_file():

@@ -12,6 +12,12 @@
 //   HandOver()                 -> nothing on the director (the BLE layer owns it now);
 //                                 forgets the relay's prompt and notice
 //
+// The BLE probe (SetBleProbe, clawdin_buddy_ble_connected on the device) closes
+// the gap until RelayCore learns that Claude Desktop is connected: while it
+// says true, nothing reaches the director (as after HandOver). Otherwise a
+// relay heartbeat in that window would close Claude Desktop's prompt, and the
+// director would not reopen it (it remembers the closed id).
+//
 // What the device approves is at most what it shows: the director prints the
 // prompt as "<tool>: <hint>" on ONE banner line. A prompt that does not fit
 // goes with pc_destructive set, so the ring answers needs_pc ("En la compu").
@@ -55,6 +61,9 @@ public:
     RelayBuddyAdapter(BuddyTarget* target, PublishFn publish)
         : target_(target), publish_(std::move(publish)) {}
 
+    // Must not block: it is called with the relay's lock held.
+    void SetBleProbe(std::function<bool()> ble_alive) { ble_alive_ = std::move(ble_alive); }
+
     void Publish(const std::string& topic, const std::string& payload, bool retain) override;
     void ShowPrompt(const char* prompt_id, const char* tool, const char* hint) override;
     void ClearPrompt() override;
@@ -64,9 +73,11 @@ public:
 
 private:
     void Send();
+    bool BleOwnsDirector();
 
     BuddyTarget* target_;
     PublishFn publish_;
+    std::function<bool()> ble_alive_;
     bool has_prompt_ = false;
     std::string prompt_id_;
     std::string tool_;

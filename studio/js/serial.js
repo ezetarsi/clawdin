@@ -143,6 +143,16 @@ export function maskSecrets(text, sent = []) {
     .replace(BASE64_RUN_RE, (run) => (looksLikeBase64(run) || isFragmentOf(run, sent) ? '(oculto)' : run));
 }
 
+// Lo que se manda a mano: además, cualquier tira de 32 o más caracteres
+// hexadecimales (una clave HMAC, el token del Studio de `openssl rand -hex 32`)
+// que alguien pegó por error. En lo que escribe la placa no, para no tapar
+// hashes que sirven.
+const LONG_HEX_RE = /[0-9A-Fa-f]{32,}/g;
+
+export function maskSent(text) {
+  return maskSecrets(text).replace(LONG_HEX_RE, '(oculto)');
+}
+
 /** El base64 de una línea "clawdin-relay-config <base64>", o null. */
 export function secretOf(line) {
   const m = /clawdin-relay-config\s+(\S+)/.exec(String(line));
@@ -324,7 +334,7 @@ export class SerialMonitor {
     } finally {
       writer.releaseLock();
     }
-    this.system(`Mandado: ${maskSecrets(line)}`);
+    this.system(`Mandado: ${maskSent(line)}`);
     return true;
   }
 

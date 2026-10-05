@@ -39,6 +39,9 @@ FILES = {
 typedef int esp_err_t;
 #define ESP_OK 0
 #define ESP_FAIL -1
+#define ESP_ERR_INVALID_ARG 0x102
+#define ESP_ERR_INVALID_STATE 0x103
+#define ESP_ERR_NOT_FOUND 0x105
 #define ESP_ERR_NOT_SUPPORTED 0x106
 const char* esp_err_to_name(esp_err_t code);
 #define ESP_ERROR_CHECK(x) do { esp_err_t err_rc_ = (x); (void)err_rc_; } while (0)
@@ -66,6 +69,7 @@ uint32_t esp_get_free_heap_size(void);
 #define MALLOC_CAP_DMA (1 << 3)
 #define MALLOC_CAP_SPIRAM (1 << 10)
 #define MALLOC_CAP_INTERNAL (1 << 11)
+#define MALLOC_CAP_DEFAULT (1 << 12)
 void* heap_caps_malloc(size_t size, uint32_t caps);
 void heap_caps_free(void* ptr);
 size_t heap_caps_get_free_size(uint32_t caps);
@@ -701,10 +705,17 @@ void ble_svc_gatt_init(void);
     "application.h": """#pragma once
 #include <functional>
 #include "device_state.h"
+// audio/audio_service.h de xiaozhi: sólo lo que mira la capa BLE.
+class AudioService {
+public:
+    bool IsWakeWordRunning() const;
+    bool IsAudioProcessorRunning() const;
+};
 class Application {
 public:
     static Application& GetInstance();
     DeviceState GetDeviceState() const;
+    AudioService& GetAudioService();
     void Schedule(std::function<void()>&& callback);
     void ToggleChatState();
 };
@@ -825,6 +836,9 @@ def write_stubs() -> None:
 
 
 def main() -> int:
+    # Line by line: the compiler's warnings (stderr) land next to the file they
+    # belong to, and the log ends with the summary.
+    sys.stdout.reconfigure(line_buffering=True)
     if not os.path.isdir(XIAOZHI_MAIN):
         print(f"Falta la referencia de xiaozhi en {XIAOZHI_MAIN}")
         return 2

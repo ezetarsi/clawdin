@@ -283,8 +283,13 @@ void BuddyLink::HandleSnapshot(const json::Value& root, uint32_t now_ms) {
                     std::memcpy(pending_.raw_id, raw, raw_len);
                     pending_.raw_id[raw_len] = '\0';
                 }
+                // "r-..." es el espacio de ids del relay (relay/relay_esp.h): la
+                // placa le ofrece primero a él cada decisión con ese prefijo.
+                // Uno de Claude Desktop así viaja con alias, para que su
+                // decisión vuelva por acá.
+                const bool relay_like = id_info.length >= 2 && id_buf_[0] == 'r' && id_buf_[1] == '-';
                 const bool plain = !id_info.truncated && !id_info.has_nul && !id_info.has_control &&
-                                   id_info.length < kPromptIdMax;
+                                   id_info.length < kPromptIdMax && !relay_like;
                 if (plain) {
                     std::memcpy(pending_.director_id, id_buf_, id_info.length + 1);
                 } else {

@@ -14,8 +14,8 @@
 #
 # El Studio queda en http://<IP de esta máquina>:8080/. Sin HTTPS, el navegador sólo
 # deja usar el USB (Web Serial) si abrís el Studio como http://localhost:8080/ en
-# la misma máquina; desde otra compu de la red, las actualizaciones y la voz andan
-# pero instalar por USB no.
+# la misma máquina; desde otra compu de la red, las actualizaciones y la elección
+# de voz andan, pero instalar por USB y Hablar (el micrófono) no.
 services:
   xiaozhi:
     ports:

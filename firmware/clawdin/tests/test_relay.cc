@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "console_line.h"
 #include "frame_compositor.h"
 #include "gesture_director.h"
 #include "mini_test.h"
@@ -692,4 +693,124 @@ TEST(relay_ble_handover_keeps_claude_desktops_prompt) {
     b.target.Advance(100);
     CHECK(!b.target.d.prompt_open());
     CHECK_STR(b.target.d.BannerText(), "Te esperan en la compu");
+}
+
+TEST(relay_ble_window_does_not_close_claude_desktops_prompt) {
+    // Claude Desktop connected and sent its prompt, and RelayCore does not
+    // know it yet (the relay task looks once a second, and esp-mqtt may hold
+    // it while connecting). A relay message in that window must not touch the
+    // director: the probe (clawdin_buddy_ble_connected) already says true.
+    Bench b;
+    auto open_id = [&b] {
+        return b.target.d.prompt_open() ? std::string(b.target.d.open_prompt()->id) : std::string("(ninguno)");
+    };
+    bool ble = false;
+    b.adapter.SetBleProbe([&ble] { return ble; });
+    BuddyHeartbeat hb;
+    hb.total = 1;
+    hb.waiting = 1;
+    hb.SetPrompt("req_desktop", "Bash", "ls");
+    ble = true;
+    b.target.d.OnBuddyHeartbeat(hb, b.target.now);
+    b.target.Drain();
+    CHECK_STR(open_id().c_str(), "req_desktop");
+    // A notice from the PC hook: NeedsYou would close it with an empty prompt.
+    FlatObject needs;
+    needs.push_back(StringField("kind", "needs"));
+    const std::string n = PcMessage(b.key, "clawdin-x", MsgType::Evt, needs, b.utc);
+    b.core.OnMessage(Topic("clawdin-x", MsgType::Evt), n.data(), n.size(), b.utc, b.target.now);
+    // A request in the same window.
+    b.Ask("Bash", "npm test");
+    // The end of a turn.
+    FlatObject done;
+    done.push_back(StringField("kind", "done"));
+    const std::string d = PcMessage(b.key, "clawdin-x", MsgType::Evt, done, b.utc);
+    b.core.OnMessage(Topic("clawdin-x", MsgType::Evt), d.data(), d.size(), b.utc, b.target.now);
+    b.target.Advance(100);
+    CHECK(b.target.d.prompt_open());
+    CHECK_STR(open_id().c_str(), "req_desktop");
+    // Claude Desktop's next snapshot (same id) keeps it open.
+    b.target.d.OnBuddyHeartbeat(hb, b.target.now);
+    b.target.Advance(100);
+    CHECK(b.target.d.prompt_open());
+    CHECK_STR(open_id().c_str(), "req_desktop");
+    // The core catches up: it hands over, and the relay's request is not left open.
+    b.core.SetBleLink(true, b.utc);
+    CHECK(!b.core.prompt_open());
+    CHECK_STR(open_id().c_str(), "req_desktop");
+}
+
+TEST(relay_ble_window_without_probe_loses_claude_desktops_prompt) {
+    // The same window without the probe: the relay's notice closes Claude
+    // Desktop's prompt and its next snapshot cannot reopen it. That is why
+    // the device sets the probe (relay_esp.cc).
+    Bench b;
+    BuddyHeartbeat hb;
+    hb.total = 1;
+    hb.waiting = 1;
+    hb.SetPrompt("req_desktop", "Bash", "ls");
+    b.target.d.OnBuddyHeartbeat(hb, b.target.now);
+    b.target.Drain();
+    CHECK(b.target.d.prompt_open());
+    FlatObject needs;
+    needs.push_back(StringField("kind", "needs"));
+    const std::string n = PcMessage(b.key, "clawdin-x", MsgType::Evt, needs, b.utc);
+    b.core.OnMessage(Topic("clawdin-x", MsgType::Evt), n.data(), n.size(), b.utc, b.target.now);
+    b.target.Advance(100);
+    CHECK(!b.target.d.prompt_open());
+    b.target.d.OnBuddyHeartbeat(hb, b.target.now);
+    b.target.Advance(100);
+    CHECK(!b.target.d.prompt_open());
+}
+
+TEST(relay_console_line_reader) {
+    ConsoleLineReader r(32);
+    std::vector<std::string> lines;
+    int too_long = 0;
+    auto feed = [&](const std::string& s) {
+        for (char c : s) {
+            const ConsoleLineReader::Result res = r.Feed(c);
+            if (res == ConsoleLineReader::Result::Line) {
+                lines.push_back(r.line());
+                r.Wipe();
+            } else if (res == ConsoleLineReader::Result::TooLong) {
+                too_long++;
+            }
+        }
+    };
+    // What the Studio sends: one line ending in \r\n (the empty one is ignored).
+    feed("clawdin-relay-estado\r\n");
+    CHECK_EQ(lines.size(), size_t(1));
+    CHECK_STR(lines[0].c_str(), "clawdin-relay-estado");
+    // \n alone, \r alone, Backspace and DEL, control characters dropped.
+    lines.clear();
+    feed("ab\x08" "c\n" "x\x7fy\r" "\x1b[5nz\n");
+    CHECK_EQ(lines.size(), size_t(3));
+    CHECK_STR(lines[0].c_str(), "ac");
+    CHECK_STR(lines[1].c_str(), "y");
+    CHECK_STR(lines[2].c_str(), "[5nz");
+    // A line not taken is dropped by the next byte.
+    lines.clear();
+    CHECK(r.Feed('q') == ConsoleLineReader::Result::None);
+    CHECK(r.Feed('\n') == ConsoleLineReader::Result::Line);
+    CHECK(r.Feed('\n') == ConsoleLineReader::Result::None);
+    CHECK(r.line().empty());
+    // Exactly the maximum fits; one more is dropped whole, and the next line works.
+    feed(std::string(32, 'k') + "\r\n");
+    CHECK_EQ(lines.size(), size_t(1));
+    CHECK_EQ(lines[0].size(), size_t(32));
+    lines.clear();
+    feed(std::string(80, 'k') + "\r\nok\r\n");
+    CHECK_EQ(too_long, 1);
+    CHECK_EQ(lines.size(), size_t(1));
+    CHECK_STR(lines[0].c_str(), "ok");
+    // The longest line the firmware takes (1024) arrives whole, byte for byte.
+    ConsoleLineReader big(1024);
+    const std::string cfg = std::string(kConfigCommand) + " " + std::string(1024 - 21, 'Q');
+    CHECK_EQ(cfg.size(), size_t(1024));
+    std::string got;
+    for (char c : cfg + "\r\n") {
+        if (big.Feed(c) == ConsoleLineReader::Result::Line) got = big.line();
+    }
+    CHECK(got == cfg);
 }

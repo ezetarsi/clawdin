@@ -18,13 +18,13 @@ BLE_SRC = CLAWDIN / "ble"
 BOARDS = ("clawdin-amoled-1.75", "clawdin-amoled-1.75c")
 XIAOZHI = REPO / "third_party" / "xiaozhi-esp32"
 
-# Lo que hoy pesa la app de Clawdin (build de GitHub Actions con ESP-IDF 6.1,
-# antes del BLE) y lo que se le reserva a NimBLE (sólo periférico, SC, sin
-# legacy) más la coexistencia con el WiFi. OJO: son constantes, no se mide
-# nada; es sólo una cota para no quedarse sin lugar. El número de verdad sale
-# del build de GitHub Actions de esta rama, que hay que correr antes de
-# mergear (docs/ble.md, "Antes de mergear"); cuando exista, poné acá ese
-# tamaño en vez de la suma.
+# Una estimación de lo que pesaba la app de Clawdin antes del BLE (no sale de
+# un build de este repo: la CI todavía no corrió) y lo que se le reserva a
+# NimBLE (sólo periférico, SC, sin legacy) más la coexistencia con el WiFi.
+# OJO: son constantes, no se mide nada; es sólo una cota para no quedarse sin
+# lugar. El número de verdad sale de la primera compilación de main en GitHub
+# Actions, con el BLE y el relay juntos (docs/ble.md, "En la primera
+# compilación"); cuando exista, poné acá ese tamaño en vez de la suma.
 APP_BYTES_BEFORE_BLE = 2_494_464
 BLE_BUDGET_BYTES = 600 * 1024
 

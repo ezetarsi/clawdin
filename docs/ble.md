@@ -4,7 +4,7 @@ Clawdin habla el protocolo **Hardware Buddy** de Claude Desktop: por Bluetooth L
 
 El protocolo es de Anthropic ([anthropics/claude-desktop-buddy](https://github.com/anthropics/claude-desktop-buddy), `REFERENCE.md`): JSON en UTF-8, un objeto por línea, sobre el servicio Nordic UART. Es una función para desarrolladores de Claude Desktop, no un producto con soporte oficial.
 
-Estado: **probado en la PC** (el protocolo, la seguridad del lado del firmware, el flujo completo de un permiso con el director de verdad y un simulador de Claude Desktop contra el núcleo del firmware). **Falta compilarlo con ESP-IDF de verdad** ([Antes de mergear](#antes-de-mergear)) y **probarlo con la placa** ([Probar con la placa](#probar-con-la-placa)).
+Estado: **probado en la PC** (el protocolo, la seguridad del lado del firmware, el flujo completo de un permiso con el director de verdad y un simulador de Claude Desktop contra el núcleo del firmware). **Falta compilarlo con ESP-IDF de verdad** ([En la primera compilación](#en-la-primera-compilación-github-actions)) y **probarlo con la placa** ([Probar con la placa](#probar-con-la-placa)).
 
 ## Emparejar
 
@@ -14,10 +14,11 @@ Estado: **probado en la PC** (el protocolo, la seguridad del lado del firmware, 
 4. En la pantalla de Clawdin aparece el cartel **EMPAREJAR** con una clave de 6 dígitos (por ejemplo `482 907`). Escribila en la compu cuando el sistema la pida.
 5. Listo: el cartel se va, el enlace queda cifrado y la ventana de Hardware Buddy muestra el estado de Clawdin (nombre, batería, tiempo encendido, aprobados, rechazados y nivel).
 
-El BLE se prende unos segundos después que el resto: Clawdin espera a que el audio y el WiFi estén andando (o 45 s, si no hay WiFi). Si recién lo enchufaste y no aparece en la lista, esperá un poco.
+El BLE se prende unos segundos después que el resto: Clawdin espera a que xiaozhi esté andando y su motor de audio armado (o 45 s, si no hay WiFi). Si recién lo enchufaste y no aparece en la lista, esperá un poco.
 
 Después se reconecta solo cada vez que los dos están prendidos, sin volver a pedir la clave (la clave del enlace queda guardada en los dos lados). La ventana sólo hace falta para emparejar o mirar las estadísticas.
 
+- **Después de grabar por USB la imagen completa** (se borra el NVS, y con él los emparejamientos): sacá "Claude Clawdin" de la configuración de Bluetooth de la compu y emparejá de nuevo. Si no, la compu se queda con el emparejamiento viejo, no puede cifrar y Clawdin corta la conexión. Por OTA no se pierde.
 - **Olvidarlo:** el botón **Forget** de la ventana le manda `unpair` a Clawdin, que borra todos los emparejamientos guardados. La próxima vez pide una clave nueva. Si la compu igual se queda con el emparejamiento viejo (en la configuración de Bluetooth del sistema), no va a poder cifrar y Clawdin corta la conexión: sacalo también de ahí.
 - **Si la compu lo olvidó por su cuenta** (por ejemplo, lo sacaste de la configuración de Bluetooth del sistema) y Clawdin todavía lo recuerda: **reiniciá Clawdin y emparejá en los 5 minutos siguientes**. En esa ventana Clawdin borra el emparejamiento viejo y muestra una clave nueva; después lo rechaza (ver [Seguridad](#seguridad)).
 - **Windows:** si Claude Desktop no te pide la clave, emparejalo primero desde *Configuración → Bluetooth y dispositivos → Agregar dispositivo → Bluetooth → Claude Clawdin* (ahí sí pide la clave) y después tocá Connect en la ventana de Hardware Buddy.
@@ -31,7 +32,8 @@ Después se reconecta solo cada vez que los dos están prendidos, sin volver a p
 |---|---|
 | Alguna sesión trabajando | `trabajando` |
 | Un permiso pendiente | `esperando`, con el ícono de la herramienta (consola, edición, web) y el cartel "Bash: npm test" |
-| Un permiso destructivo, o que el aparato no puede ver entero | `esperando` con el cartel "En la compu: ..."; si girás, `en_la_compu` |
+| Un permiso destructivo, o que no llegó entero al aparato (ver [Seguridad](#seguridad)) | `esperando` con el cartel "En la compu: ..."; si girás, `en_la_compu` |
+| Un permiso seguro más largo que la línea del cartel (unos 35 caracteres con la herramienta) | `esperando` con el cartel cortado ("Bash: npm run build -- --wat.."); el giro lo aprueba igual |
 | Lo aprobaste o rechazaste en el aparato | `aprobado` / `denegado` |
 | Hay sesiones esperando pero el permiso no se puede identificar | cartel "Te esperan en la compu" |
 | Claude terminó su turno (`"completed": true` en la foto; si la PC no lo manda, un mensaje del asistente sin más herramientas) | `tarea_lista` (en modo oficina, cada 20 s como mucho) |
@@ -81,7 +83,9 @@ En el status, `heap` es la **RAM interna** libre: la que escasea (la placa de re
 - **Volver a emparejar una compu conocida** sólo se acepta en los 5 minutos después de prender el BLE. Si se aceptara siempre, cualquiera que copie la dirección Bluetooth de tu compu podría hacer que Clawdin borre el emparejamiento bueno (sin saber la clave no aprueba nada, pero te obliga a emparejar de nuevo).
 - **La clave no va al log**, sólo a la pantalla.
 - **Nada destructivo se aprueba desde el aparato**, en tres capas: el director no aprueba (muestra `en_la_compu`), la capa BLE vuelve a revisar el comando antes de mandar `once` (aunque el director dijera `approved`), y un permiso que alguna vez fue destructivo queda así aunque la PC le cambie el texto, aunque mande el mismo id escrito con otros escapes (`"req_1"` y `"req_1"` son el mismo) y aunque vuelva después de un corte.
-- **Lo que no se ve entero va a la compu:** un comando de más de 511 caracteres, uno que no vino o vino vacío, una herramienta que no vino, vino vacía o no es un texto, un carácter nulo o caracteres de control (también DEL y los C1, escapados o crudos) que esconden parte del texto (por ejemplo `ls\u0000; rm -rf /` o secuencias de escape de terminal), o una herramienta con un nombre larguísimo. En todos esos casos rechazar sí se puede.
+- **Lo que no llega entero va a la compu:** un comando de más de 511 caracteres, uno que no vino o vino vacío, una herramienta que no vino, vino vacía o no es un texto, un carácter nulo o caracteres de control (también DEL y los C1, escapados o crudos) que esconden parte del texto (por ejemplo `ls\u0000; rm -rf /` o secuencias de escape de terminal), o una herramienta con un nombre larguísimo. En todos esos casos rechazar sí se puede.
+- **Lo que llega entero pero no entra en la pantalla sí se aprueba.** El cartel es una sola línea (unos 35 caracteres de "<herramienta>: <comando>"); un comando seguro más largo se ve cortado con ".." y el giro lo aprueba. El relay por MQTT es más estricto: lo que no entra en la línea no se lo manda a Clawdin ([relay.md](relay.md#qué-le-llega-a-clawdin)). Que las dos capas usen la misma regla está pendiente de decidir (aplicar el mismo límite por BLE dejaría afuera la mayoría de los comandos reales; ver "Probar con la placa" de relay.md, que pide medirlo).
+- **Los ids `r-...` son del relay** (la placa le ofrece primero a él cada decisión con ese prefijo). Si Claude Desktop mandara uno así, viaja al director con un alias (`~...`) y su decisión vuelve por BLE.
 - **Un id que no se puede devolver igual** (de 256 bytes o más) no se contesta nunca, ni para aprobar ni para rechazar: decide sólo la compu. El director igual muestra `denegado` si lo rechazás en el aparato.
 - **Un pedazo perdido nunca se pega.** Si la cola de bytes del aparato se llena (la tarea `clawdin_ble` se trabó), lo que no entró se pierde, la línea cortada se tira entera y también lo que llegue hasta el próximo `\n`. Así no puede armarse otra línea válida, por ejemplo un permiso sin la parte destructiva del comando. Si la PC escribió con respuesta, se entera del error.
 - **Una decisión vale para el permiso pendiente y una sola vez:** si el id no es el de la foto más reciente, si la PC ya lo resolvió o si ya se contestó, no se manda nada.
@@ -120,7 +124,7 @@ Claude Desktop ──BLE "Claude Clawdin" (Nordic UART, cifrado)──▶ tarea 
 | `firmware/clawdin/ble/notify_chunker.h` | Parte cada línea en notificaciones de MTU − 3 bytes; si una quedó cortada, manda un `\n` antes de la siguiente para que la PC no las pegue | No |
 | `firmware/clawdin/ble/buddy_ble.*` | NimBLE: servicio, seguridad, publicidad, tareas, NVS, status | Sí |
 
-- **Arranque:** el constructor de la placa sólo reserva los buffers (en PSRAM), lee NVS y crea la tarea `clawdin_ble`. La tarea espera a que xiaozhi esté andando (estado `idle` o hablando; 45 s como mucho, para cuando no hay WiFi) y prende el controlador y NimBLE sólo si quedan al menos 72 KB de RAM interna libre y un bloque de 16 KB. Si no alcanza, lo dice en el log y reintenta cada 30 s; Clawdin sigue andando sin Claude Desktop. Así el BLE no le saca la RAM al AFE, al audio ni a `esp_wifi_start()` (que tiene `ESP_ERROR_CHECK`: si fallara, la placa entraría en un ciclo de reinicios).
+- **Arranque:** el constructor de la placa sólo reserva los buffers (en PSRAM), lee NVS y crea la tarea `clawdin_ble`. En este xiaozhi el AFE (palabra de activación y proceso de voz) pide su RAM interna tarde: la primera vez que el aparato pasa a `idle`, desde la tarea `main` (`EnableWakeWordDetection` → `InitializeAudioEngine`). Por eso la tarea espera a que xiaozhi esté andando (estado `idle` o hablando) **y** a que el motor de audio exista (`IsWakeWordRunning()` o `IsAudioProcessorRunning()`, que se prenden después de crear el AFE); si la placa no tiene palabra de activación, alcanza con 10 s andando, y 45 s como mucho, para cuando no hay WiFi. Recién ahí mira la RAM (lo deja en el log: `Prender el BLE (...): RAM interna ..., DMA ...`) y prende el controlador y NimBLE sólo si quedan al menos 72 KB de RAM interna libre y un bloque de 16 KB. Si no alcanza, lo dice en el log y reintenta cada 30 s; Clawdin sigue andando sin Claude Desktop. Así el BLE no le saca la RAM al AFE, al audio ni a `esp_wifi_start()` (que tiene `ESP_ERROR_CHECK`: si fallara, la placa entraría en un ciclo de reinicios).
 - **Tareas:** los callbacks de NimBLE no tocan el display ni NVS; dejan bytes en la cola y eventos en otra. Los bytes avisan con un solo evento a la vez, así la cola de eventos queda para los de control (conexión, cifrado, clave, decisiones). `clawdin_ble` (prioridad 2, por encima de la cara e igual que `opus_codec` y `activation` de xiaozhi; pila de 8 KB) hace todo lo demás y se despierta con cada evento o cada 200 ms. La tarea de la cara sólo encola la decisión (si la cola está llena, espera 20 ms como mucho).
 - **Publicidad:** rápida (cada 100 a 150 ms) durante 30 s después de prender o de un corte, después lenta (cada 0,5 a 1 s) para dejarle la radio al WiFi. El UUID del servicio va en el paquete y el nombre completo en la respuesta al escaneo (no entran juntos en 31 bytes; igual que el firmware de referencia).
 - **Conexión:** con el enlace cifrado, Clawdin pide un intervalo de 50 a 100 ms (el tráfico son unos pocos KB cada 10 s). Si la PC no acepta, sigue con el suyo.
@@ -134,7 +138,7 @@ Claude Desktop ──BLE "Claude Clawdin" (Nordic UART, cifrado)──▶ tarea 
 En el `config.json` de las dos placas (`sdkconfig_append`): Bluetooth con NimBLE, sólo periférico (sin central ni observador), una conexión, 3 bonds guardados en NVS, Secure Connections sin legacy, MTU preferido 247, memoria de NimBLE en PSRAM (`CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL`), coexistencia con el WiFi por software, `CONFIG_BT_CTRL_BLE_MAX_ACT=2` (una publicidad y una conexión: cada instancia de más son 828 bytes de RAM interna) y el controlador y el host de NimBLE en el núcleo 1 (`CONFIG_BT_CTRL_PINNED_TO_CORE_1`, `CONFIG_BT_NIMBLE_PINNED_TO_CORE_1`), lejos del WiFi y de `audio_input`, que están en el 0, como recomienda la guía de coexistencia de ESP-IDF para el S3. Un test controla que las dos placas tengan las mismas líneas.
 
 - `CLAWDIN_BUDDY_BLE` en `boards/clawdin-amoled-1.75/config.h` (1 por defecto): en 0 no se prende al arrancar. Para recuperar también la RAM y el flash, sacá las líneas `CONFIG_BT_*` del `config.json`.
-- Tamaño: la app pesaba 2.494.464 bytes antes del BLE y la partición de la app (`partitions/v2/16m.csv` de xiaozhi, `ota_0` y `ota_1`) es de 4.128.768. Se le reservan 600 KB a NimBLE y a la coexistencia y sobra más de 1 MB. Ojo: el test que lo controla sólo suma constantes; el número de verdad sale del build ([Antes de mergear](#antes-de-mergear)).
+- Tamaño: se estimó que la app pesaba unos 2.494.464 bytes antes del BLE (un número de referencia: no sale de un build de este repo, porque la CI todavía no corrió) y la partición de la app (`partitions/v2/16m.csv` de xiaozhi, `ota_0` y `ota_1`) es de 4.128.768. Se le reservan 600 KB a NimBLE y a la coexistencia y sobra más de 1 MB, sin contar lo que suma el relay (esp-mqtt ya viene con xiaozhi). Ojo: el test que lo controla sólo suma constantes; el número de verdad sale de la primera compilación ([En la primera compilación](#en-la-primera-compilación-github-actions)).
 - RAM interna: el controlador de BLE usa RAM interna aunque el host esté en PSRAM. Los umbrales para prender (72 KB libres y un bloque de 16 KB, en `buddy_ble.cc`) son una estimación: se ajustan con la placa.
 
 ## Probarlo en la PC
@@ -168,19 +172,23 @@ python -m venv .venv-ble
 
 En Windows emparejalo antes desde la configuración de Bluetooth del sistema (ahí escribís la clave que muestra Clawdin); en macOS el sistema la pide solo. Sin bleak, el script explica cómo instalarlo y sale con código 2.
 
-## Antes de mergear
+## En la primera compilación (GitHub Actions)
 
-No hace falta la placa: lo hace GitHub Actions.
+No hace falta la placa: lo hace GitHub Actions. El BLE ya está en `main` junto con el relay.
 
-1. **Compilación real.** Correr `firmware.yml` sobre esta rama (Actions → Firmware → *Run workflow*) y anotar el tamaño de la app (tiene que quedar bien abajo de 4.128.768 bytes) y el resumen de `idf.py size` (IRAM y DRAM: que el controlador de BLE entre). Los stubs de la PC sólo comprueban sintaxis y tipos. Con el tamaño de verdad, actualizar `tools/ble/tests/test_ble_config.py`.
+1. **Compilación real.** En la primera corrida de `firmware.yml` sobre `main` (Actions → Firmware) anotar el tamaño de la app con el BLE y el relay juntos (tiene que quedar bien abajo de 4.128.768 bytes) y el resumen de `idf.py size` (IRAM y DRAM: que el controlador de BLE entre). Los stubs de la PC sólo comprueban sintaxis y tipos. Con el tamaño de verdad, actualizar `tools/ble/tests/test_ble_config.py`.
 
 ## Probar con la placa
 
-La placa llega entre el 14 y el 21 de octubre. En orden:
+La placa llega entre el 14 y el 21 de octubre. Las mediciones de RAM se hacen **con las dos capas andando**: el relay configurado y conectado al broker ([relay.md](relay.md#probar-con-la-placa)), Claude Desktop por BLE y la voz. Orden de arranque: el constructor de la placa crea las tareas `clawdin_ble`, `clawdin_relay` y `clawdin_console` (sus pilas, unos 18 KB internos, se reservan ahí); el BLE espera al motor de audio de xiaozhi y el relay espera el WiFi y la hora (NTP), y abre su conexión TLS con el broker, que puede llegar antes o después del BLE. Si el relay toma la RAM antes, el BLE lo ve en su medición y reintenta cada 30 s.
 
-1. **Arranque.** En el monitor serie, unos segundos después de que xiaozhi quede en `idle`: `BLE 'Claude Clawdin' prendido; RAM interna libre: X -> Y bytes`. Si en cambio aparece `No alcanza la RAM interna para el BLE`, anotar los números, ajustar los umbrales (o poner `CLAWDIN_BUDDY_BLE` en 0) y avisar. Que la palabra de activación, el audio y la cara sigan andando igual.
-2. **RAM con todo andando.** Con WiFi, voz (hablarle) y Claude Desktop conectado, mirar la línea `Recursos` del log y `heap` en el status: la RAM interna libre no tiene que bajar de unos 20 KB. Con eso, calibrar `kMinInternalFreeToStart`.
-3. **Pilas.** En la misma línea (o `stk_ble` y `stk_host` en el status), después de un permiso, un status y un turn grande: que a `clawdin_ble` y a `nimble_host` les sobre al menos 1 KB. Si no, subir la pila (`kWorkerStack`, `CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE`).
+Las comparaciones (`CLAWDIN_BUDDY_BLE` en 0, sacar `PINNED_TO_CORE_1`) piden otro firmware: instalalo **por OTA con un número de versión más alto** (no por USB, que borra el NVS y con él los emparejamientos y la configuración del relay). Si lo grabás por USB, después hay que emparejar de nuevo y volver a mandar la línea del relay.
+
+En orden:
+
+1. **Arranque.** En el monitor serie, después de que xiaozhi quede en `idle` y arme el AFE (`Before AFE create: ...`): `Prender el BLE (el motor de audio ya está armado): RAM interna ..., DMA ...` y `BLE 'Claude Clawdin' prendido; RAM interna libre: X -> Y bytes`. Que la línea del BLE salga **después** de la del AFE. Si en cambio aparece `No alcanza la RAM interna para el BLE`, anotar los números, ajustar los umbrales (o poner `CLAWDIN_BUDDY_BLE` en 0) y avisar. Que la palabra de activación, el audio y la cara sigan andando igual.
+2. **RAM con todo andando.** Con WiFi, voz (hablarle), el relay conectado al broker y Claude Desktop conectado, mirar la línea `Recursos` del log y `heap` en el status: la RAM interna libre no tiene que bajar de unos 20 KB. Con eso, calibrar `kMinInternalFreeToStart`.
+3. **Pilas.** En la misma línea (o `stk_ble` y `stk_host` en el status), después de un permiso, un status y un turn grande: que a `clawdin_ble` y a `nimble_host` les sobre al menos 1 KB. Si no, subir la pila (`kWorkerStack`, `CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE`). Las del relay y de MQTT las muestra `clawdin-relay-estado`.
 4. **Escaneo.** `buddy_sim.py --scan` ve "Claude Clawdin" con el servicio Nordic UART (primero con la publicidad rápida, y a los 30 s sigue apareciendo con la lenta).
 5. **Emparejar desde Claude Desktop** (Windows). El cartel EMPAREJAR: que la clave se lea bien en la pantalla redonda (tamaño, contraste, centrado, nada cortado por el borde), también de noche y boca abajo. Al escribirla, el cartel se va y la ventana de Hardware Buddy muestra `sec` y el status (nombre, batería, tiempo encendido, nivel). En este **primer** emparejamiento, mirar si el status ya trae `owner` y si llegó la hora; si no, que lleguen en la reconexión siguiente (y anotarlo acá).
 6. **Clave mal escrita:** se corta la conexión y el cartel se va. **Conectar sin emparejar** (por ejemplo, con nRF Connect sin cifrar): a los 60 s Clawdin corta.
@@ -199,4 +207,5 @@ La placa llega entre el 14 y el 21 de octubre. En orden:
 19. **Notificaciones partidas:** el status llega entero con el MTU que negocie Windows (y con 23 si algún cliente no negocia).
 20. **Batería:** el porcentaje y `usb` del status coinciden con la realidad (con y sin el cable).
 21. **NVS:** `name` y `owner`, y los aprobados y rechazados, sobreviven un reinicio.
-22. **Horas conectado:** el `heap` del status (RAM interna) y las pilas no bajan con el tiempo.
+22. **Horas conectado:** el `heap` del status (RAM interna) y las pilas no bajan con el tiempo, con el relay también conectado.
+23. **Permisos de Claude Code en la terminal:** con Claude Desktop conectado, pedir un permiso desde `claude` en una terminal (y desde el editor) y mirar si aparece en Hardware Buddy. Mientras Claude Desktop está conectado el relay no decide nada, así que si esas sesiones no aparecen, sus permisos no le llegan a Clawdin por ningún camino: anotarlo en la tabla de [relay.md](relay.md#qué-pasa-si-algo-falla) y decidir si el relay tiene que seguir con las sesiones de la terminal.

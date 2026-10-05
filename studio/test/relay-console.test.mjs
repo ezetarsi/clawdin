@@ -2,10 +2,11 @@
 // Code, docs/relay.md) sin que sus claves queden a la vista ni en el archivo.
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { renderConsolePage } from '../js/sections/console.js';
-import { maskSecrets, SerialMonitor } from '../js/serial.js';
+import { maskSecrets, maskSent, SerialMonitor } from '../js/serial.js';
 import { fakeSerialPort, tick } from './helpers.mjs';
 
 const LINE = `clawdin-relay-config ${Buffer.from(JSON.stringify({ v: 1, pass: 'secreta', key: 'ab'.repeat(32) })).toString('base64')}`;
@@ -81,9 +82,28 @@ test('relay: el eco partido por \\r, por el redibujado o a los 300 ms no deja ve
   await monitor.close();
 });
 
-test('relay: el campo para mandar es de tipo clave y sin estilos en línea', () => {
+test('relay: el campo para mandar se tapa sin ser de tipo clave, y sin estilos en línea', () => {
   const html = String(renderConsolePage({ ok: true }));
   assert.match(html, /<form class="console-send" data-region="send"/);
-  assert.match(html, /<input type="password" name="line"/);
+  // type="password" haría que Chrome ofrezca (o pise) el token del Studio guardado.
+  assert.match(html, /<input type="text" name="line"[^>]* autocomplete="off"/);
+  assert.match(html, /<input type="text" name="line"[^>]* data-1p-ignore data-lpignore="true"/);
+  assert.ok(!/type="password" name="line"/.test(html));
+  const css = readFileSync(new URL('../css/studio.css', import.meta.url), 'utf8');
+  assert.match(css, /\.console-send-field input\[name="line"\] \{ -webkit-text-security: disc; \}/);
   assert.ok(!/style=/.test(html), 'la CSP del Studio no deja estilos en línea');
+});
+
+test('relay: lo que se manda a mano tapa también una clave hexadecimal larga', async () => {
+  const token = 'a3f9c0d2'.repeat(8); // como `openssl rand -hex 32`
+  assert.equal(maskSecrets(`Mandado: ${token}`), `Mandado: ${token}`, 'lo que escribe la placa no se toca');
+  assert.equal(maskSent(token), '(oculto)');
+  assert.equal(maskSent('clawdin-relay-estado'), 'clawdin-relay-estado');
+  const port = writablePort();
+  const monitor = new SerialMonitor({ idleFlushMs: 0 });
+  await monitor.open(port);
+  await monitor.writeLine(token);
+  await tick();
+  assert.ok(!monitor.toText({ timestamps: false }).includes(token.slice(0, 16)));
+  await monitor.close();
 });

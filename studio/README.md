@@ -6,7 +6,7 @@ La página web para manejar a Clawdin desde el navegador. La sirve el VPS en `ht
 |---|---|---|
 | Inicio | La carita animada (el mockup de `design/mockup`), el estado del servidor, del OTA y de la voz, y atajos. | v1 |
 | Firmware | Instala el firmware por USB desde Chrome o Edge (Web Serial + esptool-js): elegís la versión, conecta, graba, verifica con MD5 y reinicia. Explica el modo descarga con BOOT si la placa no entra sola. Plan B: ESP Web Tools. | v1 |
-| Consola | Monitor serie a 115200 (o más), con pausa, limpiar, guardar en .txt, hora por línea y reinicio de la placa. | v1 |
+| Consola | Monitor serie a 115200 (o más), con pausa, limpiar, guardar en .txt, hora por línea y reinicio de la placa. **Mandar a la placa**: la línea que configura el relay de Claude Code ([docs/relay.md](../docs/relay.md)), tapada y oculta también en el eco. | v1 |
 | Actualizaciones | Las versiones publicadas con su changelog, cuál es el destino del OTA, marcar otra, y subir un build nuevo (el .zip de GitHub Actions o los tres archivos sueltos). | v1 |
 | Voz | Escuchar la muestra de cada preset y elegir la activa (por defecto `timido_tomas`). | v1 |
 | Hablar | Charlar con Clawdin sin la placa: mantener apretado para hablar, la respuesta con su voz, la transcripción y la carita reaccionando. Ver [docs/hablar.md](../docs/hablar.md). | v1 |
@@ -135,6 +135,7 @@ Content-Security-Policy: (la misma, con style-src 'self' 'unsafe-inline' y frame
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cross-Origin-Opener-Policy: same-origin
+Permissions-Policy: microphone=(self), camera=(), geolocation=(), payment=(), display-capture=()
 ```
 
 Si las muestras o los binarios se sirven desde otro dominio, hay que sumarlo a `media-src` y `connect-src`.
@@ -164,7 +165,7 @@ node studio/tools/sync_face.mjs
 Probado en la PC:
 
 - Hablar, en el panel de Claude con `dev_server.mjs` (puerto 5190): el panel bloquea el micrófono y la página muestra cómo habilitarlo; con un `getUserMedia` reemplazado por un oscilador, el `AudioEncoder` Opus de verdad, el AudioWorklet con la CSP, el WebSocket del mismo origen (`connect-src 'self'`), mantener apretada la barra espaciadora, el toque corto que deja el micrófono abierto, escribir (los espacios del campo no disparan el micrófono), terminar la charla y el ancho de celular. El `AudioDecoder` Opus de Chromium saca 48 kHz aunque el audio venga a 24 kHz. También decodifica la trama de silencio que el puente le manda a xiaozhi después de un texto escrito (`f8 ff fe`: 20 ms), y el ancho de celular (375 px) deja el botón de hablar entero en la pantalla, con la carita chica al lado del estado. Sin probar: un micrófono de verdad, escuchar la respuesta (el servidor de desarrollo no manda audio) y el server de voz real.
-- Los tests de Node (61).
+- Los tests de Node (`node --test studio/test/`; la suite `studio` de `tools/run_tests.py`).
 - En un navegador Chromium (el panel de Claude), con `dev_server.mjs` y la CSP de arriba: entrada con token malo y bueno, 401 que devuelve a la entrada, salir; las cinco secciones y las tres de "Próximamente"; tema claro; ancho de celular (375 px) sin scroll horizontal; subida de un build sintético por la vista (con XHR y multipart de verdad) con las versiones que no coinciden bloqueadas; marcar el destino del OTA con el diálogo; elegir voz y reproducir y parar una muestra real; la consola con un puerto falso (colores, pausa, hora, reinicio por RTS, desconexión); el instalador con **esptool-js 0.6.1 real cargado desde jsdelivr** contra un puerto que no contesta (falla a los 6 s y ofrece BOOT), y la descarga que falla antes de tocar la placa; ESP Web Tools 10.4.0 cargado desde unpkg. También se corrió el instalador contra el bundle real de esptool-js en Node, con el mismo resultado.
 - La cara (`face/index.html`) sola, en modo compacto y completo, con su puente de mensajes.
 

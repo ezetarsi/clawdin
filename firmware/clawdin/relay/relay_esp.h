@@ -23,10 +23,14 @@
 //   3. bool clawdin_buddy_ble_connected(void) (weak here, false without NimBLE):
 //      while it returns true the relay publishes presence {ble: true}, the PC
 //      hook sends nothing and the relay ignores notices (and answers each
-//      request "needs_pc" without showing it). Called once a second from the
-//      relay task, outside the relay's locks: it must not block.
-// The console REPL needs USB-Serial-JTAG as the PRIMARY console
-// (CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y in the board's config.json).
+//      request "needs_pc" without showing it). Read from the relay task once a
+//      second, from esp-mqtt's task on every event and by the adapter before
+//      anything reaches the director, with the relay's lock held: it must not
+//      block nor take locks (buddy_ble.cc: an atomic load).
+// The console needs USB-Serial-JTAG as the PRIMARY console
+// (CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y in the board's config.json): the relay
+// installs the driver with a 1.5 KB receive buffer and reads it from its own
+// task (clawdin_console), without echo; see StartConsole() in relay_esp.cc.
 #pragma once
 
 namespace clawdin {

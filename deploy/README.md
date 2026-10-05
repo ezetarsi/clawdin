@@ -2,7 +2,7 @@
 
 El aparato no piensa solo: manda la voz por WebSocket a un servidor, que la transcribe (Whisper en Groq u OpenAI), resuelve lo simple sin LLM (hora, timers, volumen, clima, "chau"), le pregunta el resto a Claude y contesta con la voz de robotito. Ese servidor es [xiaozhi-esp32-server](https://github.com/xinnan-tech/xiaozhi-esp32-server) 0.9.7 con los proveedores de Clawdin adentro.
 
-En el mismo VPS y el mismo dominio corre **Clawdin Studio**, la página para instalar el firmware por USB, publicar actualizaciones por OTA y elegir la voz (ver el [README del repo](../README.md#clawdin-studio)).
+En el mismo VPS y el mismo dominio corre **Clawdin Studio**, la página para instalar el firmware por USB, publicar actualizaciones por OTA, elegir la voz y charlar con Clawdin desde el navegador ([Hablar](../docs/hablar.md); ver el [README del repo](../README.md#clawdin-studio)). Para Hablar, el Studio entra a xiaozhi por la red interna de Docker (`http://xiaozhi:8003` para el token y `ws://xiaozhi:8000` para la charla).
 
 Se despliega con Docker Compose, igual que upstream, más Caddy para el TLS.
 
@@ -13,8 +13,8 @@ Se despliega con Docker Compose, igual que upstream, más Caddy para el TLS.
          ◀── https://dominio/xiaozhi/ota/download/  │  :443   │    │  + clawdin (LLM, TTS, ASR,   │──▶ Anthropic (Claude)
                                                     │         │    │    intents)                  │──▶ Edge TTS (voz)
  navegador ── https://dominio/ ───────────────────▶ │         │───▶│ studio (8080): página, /api, │──▶ Open-Meteo (clima)
-                                                    └─────────┘    │   /files                     │
-                                                     TLS y         └──────────────────────────────┘
+                                                    └─────────┘    │   /files, /api/voice/ws ─────┼─▶ xiaozhi (Hablar,
+                                                     TLS y         └──────────────────────────────┘   red interna)
                                                      Device-Id      volúmenes compartidos:
                                                      en /xiaozhi    studio-data (voz, firmware)
                                                                     ota-bin (la versión del OTA)
@@ -140,7 +140,7 @@ STUDIO_TOKEN=<openssl rand -hex 32>
 docker compose -f docker-compose.yml -f docker-compose.lan.yml up -d --build xiaozhi studio
 ```
 
-URL de OTA para el firmware: `http://192.168.1.50:8003/xiaozhi/ota/` (el Studio la saca de `CLAWDIN_VISION_URL` y sólo acepta firmware con esa). En GitHub: la variable `CLAWDIN_OTA_URL` con esa URL y `CLAWDIN_OTA_ALLOW_HTTP=true` (sólo vale para compilaciones de `main`, nunca para un tag); a mano, `overlay.sh --allow-http`. El Studio queda en `http://192.168.1.50:8080/`; sin HTTPS, el navegador sólo deja usar el USB desde `http://localhost:8080/` en esa misma máquina. Sin TLS y sin filtro por aparato: sólo en tu red. Acá el Studio no le cree `X-Forwarded-For` a nadie (`docker-compose.lan.yml` pone `STUDIO_TRUSTED_PROXIES=none`): los navegadores llegan directo.
+URL de OTA para el firmware: `http://192.168.1.50:8003/xiaozhi/ota/` (el Studio la saca de `CLAWDIN_VISION_URL` y sólo acepta firmware con esa). En GitHub: la variable `CLAWDIN_OTA_URL` con esa URL y `CLAWDIN_OTA_ALLOW_HTTP=true` (sólo vale para compilaciones de `main`, nunca para un tag); a mano, `overlay.sh --allow-http`. El Studio queda en `http://192.168.1.50:8080/`; sin HTTPS, el navegador sólo deja usar el USB y el micrófono (Hablar) desde `http://localhost:8080/` en esa misma máquina. Sin TLS y sin filtro por aparato: sólo en tu red. Acá el Studio no le cree `X-Forwarded-For` a nadie (`docker-compose.lan.yml` pone `STUDIO_TRUSTED_PROXIES=none`): los navegadores llegan directo.
 
 ## TLS con nginx en vez de Caddy
 
@@ -181,6 +181,19 @@ server {
     }
     location /xiaozhi/ { return 404; }
     location /mcp/ { return 404; }
+    # Hablar (docs/hablar.md): un WebSocket al Studio. Sin el Upgrade, el Studio
+    # recibe un GET común y contesta 400. Los timeouts pasan los 3600 s que
+    # puede durar una charla (STUDIO_VOICE_MAX_SECONDS).
+    location = /api/voice/ws {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_read_timeout 3700s;
+        proxy_send_timeout 3700s;
+    }
     # Todo lo demás: Clawdin Studio.
     location / {
         proxy_pass http://127.0.0.1:8080;
@@ -208,5 +221,6 @@ Nada de esta carpeta se ejecutó: en la máquina de desarrollo no hay Docker, Ca
 - En `server/tests/test_integration_wiring.py` y `test_deploy_*.py`: que `config.example.yaml` + `render_config` dan una config que el `load_config` real del server lee y que su `initialize_modules` real arma nuestros proveedores; el instalador sobre una copia del árbol de 0.9.7; que el `Dockerfile` copia rutas que existen y que `.dockerignore` no las deja afuera; que la página y las muestras quedan donde la API las busca; que el Studio y xiaozhi montan los mismos volúmenes en las rutas que leen el TTS (`data/studio/settings.json`) y el OTA (`data/bin`); las rutas del `Caddyfile` (descarga sin filtro, filtro antes del proxy, el resto al Studio); y que todas las variables están en `.env.example`.
 - En `server/tests/test_studio_ota.py`: el `OTAHandler` real de xiaozhi-server ofrece la versión elegida en el Studio y la sirve por `/xiaozhi/ota/download/`.
 - En GitHub Actions (`tests.yml`, job "Configuración del deploy"): `docker compose config` y `caddy validate` con la imagen `caddy:2`. Todavía no corrió nunca.
+- Hablar: el puente del Studio contra los `AuthManager` y `_handle_auth` reales de xiaozhi y un xiaozhi falso (`server/tests/test_studio_voice.py`), nunca contra un xiaozhi andando ni detrás de Caddy o nginx ([docs/hablar.md](../docs/hablar.md#probar-con-la-placa)).
 
-A verificar en el VPS: que exista la etiqueta `ghcr.io/xinnan-tech/xiaozhi-esp32-server:server_0.9.7` (el workflow de upstream la publica así para cada tag `v*`); que `pip` resuelva `anthropic==1.11.0` y `pedalboard==0.9.24` con las versiones fijadas de upstream (numpy 1.26.4 en Python 3.10); que la API del Studio arranque con Python 3.10 y aiohttp 3.13 de la imagen (el `Dockerfile` la importa al construirse); que los volúmenes anidados (`data/studio` y `data/bin` dentro de `data/`) se monten bien; que el Studio ande con el disco de sólo lectura y sin capacidades; el certificado; el filtro por `Device-Id`; la latencia de Edge TTS y de Groq desde el VPS; y el consumo de RAM.
+A verificar en el VPS: que exista la etiqueta `ghcr.io/xinnan-tech/xiaozhi-esp32-server:server_0.9.7` (el workflow de upstream la publica así para cada tag `v*`); que `pip` resuelva `anthropic==1.11.0` y `pedalboard==0.9.24` con las versiones fijadas de upstream (numpy 1.26.4 en Python 3.10); que la API del Studio arranque con Python 3.10 y aiohttp 3.13 de la imagen (el `Dockerfile` la importa al construirse; el job "API del Studio con Python 3.10 y aiohttp 3.13" de `tests.yml` tiene que pasar antes de desplegar Hablar, que localmente sólo se probó con aiohttp 3.14); que los volúmenes anidados (`data/studio` y `data/bin` dentro de `data/`) se monten bien; que el Studio ande con el disco de sólo lectura y sin capacidades; el certificado; el filtro por `Device-Id`; la latencia de Edge TTS y de Groq desde el VPS; y el consumo de RAM.

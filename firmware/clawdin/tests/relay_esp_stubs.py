@@ -9,11 +9,15 @@ los headers de ESP-IDF hasta donde las conocemos; no prueba que enlace.
 Las APIs de la REPL llevan los mismos #if que en ESP-IDF 6.1: la de
 USB-Serial-JTAG sólo existe con CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG (la consola
 primaria; como secundaria es sólo de salida) y la de UART sólo con
-CONFIG_ESP_CONSOLE_UART_DEFAULT o _CUSTOM. Por eso relay_esp.cc se compila
-además con la consola de la placa (USB-Serial-JTAG primaria, su config.json),
-con la de fábrica de ESP-IDF en el S3 (UART0 primaria + USB-Serial-JTAG
-secundaria) y sin mqtt_client.h (el plan B). La compilación de siempre no
-define ninguna consola (sin REPL).
+CONFIG_ESP_CONSOLE_UART_DEFAULT o _CUSTOM. Con la consola de la placa el relay
+no usa la REPL: instala el driver de USB-Serial-JTAG (driver/usb_serial_jtag.h
+y driver/usb_serial_jtag_vfs.h, en la carpeta aparte USJ_INCLUDE) y lee con su
+tarea; sin esos headers vuelve a la REPL de ESP-IDF (esp_console_new_repl_stdio
+desde 6.1, la de USB-Serial-JTAG antes). Por eso relay_esp.cc se compila
+además con la consola de la placa (con y sin los headers del driver, y con
+ESP-IDF 5.5), con la de fábrica de ESP-IDF en el S3 (UART0 primaria +
+USB-Serial-JTAG secundaria) y sin mqtt_client.h (el plan B). La compilación de
+siempre no define ninguna consola (sin REPL).
 """
 
 from __future__ import annotations
@@ -203,10 +207,54 @@ psa_status_t psa_destroy_key(psa_key_id_t key);
 psa_status_t psa_mac_compute(psa_key_id_t key, psa_algorithm_t alg, const uint8_t* input, size_t input_length,
                              uint8_t* mac, size_t mac_size, size_t* mac_length);
 """,
+    "esp_idf_version.h": """#pragma once
+#define ESP_IDF_VERSION_VAL(major, minor, patch) (((major) << 16) | ((minor) << 8) | (patch))
+#ifdef CLAWDIN_STUB_IDF_5_5
+#define ESP_IDF_VERSION ESP_IDF_VERSION_VAL(5, 5, 0)
+#else
+#define ESP_IDF_VERSION ESP_IDF_VERSION_VAL(6, 1, 0)
+#endif
+""",
+    "usj/driver/usb_serial_jtag.h": """#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "esp_err.h"
+typedef struct {
+    uint32_t tx_buffer_size;
+    uint32_t rx_buffer_size;
+} usb_serial_jtag_driver_config_t;
+esp_err_t usb_serial_jtag_driver_install(usb_serial_jtag_driver_config_t* usb_serial_jtag_config);
+int usb_serial_jtag_read_bytes(void* buf, uint32_t length, uint32_t ticks_to_wait);
+int usb_serial_jtag_write_bytes(const void* src, size_t size, uint32_t ticks_to_wait);
+esp_err_t usb_serial_jtag_wait_tx_done(uint32_t ticks_to_wait);
+esp_err_t usb_serial_jtag_driver_uninstall(void);
+bool usb_serial_jtag_is_connected(void);
+bool usb_serial_jtag_is_driver_installed(void);
+""",
+    "usj/driver/usb_serial_jtag_vfs.h": """#pragma once
+#include "esp_err.h"
+esp_err_t usb_serial_jtag_vfs_register(void);
+void usb_serial_jtag_vfs_use_driver(void);
+void usb_serial_jtag_vfs_use_nonblocking(void);
+""",
     "esp_console.h": """#pragma once
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "esp_heap_caps.h"
+typedef struct {
+    size_t max_cmdline_length;
+    size_t max_cmdline_args;
+    uint32_t heap_alloc_caps;
+    int hint_color;
+    int hint_bold;
+} esp_console_config_t;
+#define ESP_CONSOLE_CONFIG_DEFAULT() \\
+    { .max_cmdline_length = 256, .max_cmdline_args = 32, .heap_alloc_caps = MALLOC_CAP_DEFAULT, \\
+      .hint_color = 39, .hint_bold = 0 }
+esp_err_t esp_console_init(const esp_console_config_t* config);
+esp_err_t esp_console_run(const char* cmdline, int* cmd_ret);
 typedef int (*esp_console_cmd_func_t)(int argc, char** argv);
 typedef int (*esp_console_cmd_func_with_context_t)(void* context, int argc, char** argv);
 typedef struct {
@@ -252,6 +300,7 @@ esp_err_t esp_console_new_repl_usb_serial_jtag(const esp_console_dev_usb_serial_
                                                const esp_console_repl_config_t* repl_config,
                                                esp_console_repl_t** ret_repl);
 #endif
+esp_err_t esp_console_new_repl_stdio(const esp_console_repl_config_t* repl_config, esp_console_repl_t** ret_repl);
 esp_err_t esp_console_start_repl(esp_console_repl_t* repl);
 """,
     "nvs.h": """#pragma once
@@ -287,8 +336,10 @@ BaseType_t xQueueReceive(QueueHandle_t queue, void* buffer, TickType_t ticks);
 }
 
 # relay_esp.cc incluye <mqtt_client.h>: el stub vive en una carpeta aparte para
-# poder compilar también sin él.
+# poder compilar también sin él. Lo mismo los headers del driver de
+# USB-Serial-JTAG (la consola propia del relay).
 MQTT_INCLUDE = "mqtt"
+USJ_INCLUDE = "usj"
 
 TARGETS = [
     os.path.join(CLAWDIN, "relay", "relay_codec.cc"),
@@ -306,10 +357,15 @@ GLUE = os.path.join(CLAWDIN, "relay", "relay_esp.cc")
 
 def extra_variants(stubs_dir: str) -> list[tuple[str, list[str], list[str], bool]]:
     """(nombre, flags, fuentes, con el stub de esp-mqtt)."""
+    usj = ["-I", os.path.join(stubs_dir, USJ_INCLUDE)]
     return [
-        ("relay con la consola de la placa (USB-Serial-JTAG primaria)",
+        ("relay con la consola de la placa (USB-Serial-JTAG primaria, lector propio)",
+         ["-DCONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=1"] + usj, [GLUE], True),
+        ("relay con USB-Serial-JTAG primaria sin los headers del driver (REPL de ESP-IDF 6.1)",
          ["-DCONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=1"], [GLUE], True),
+        ("relay con USB-Serial-JTAG primaria sin los headers del driver (REPL de ESP-IDF 5.5)",
+         ["-DCONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=1", "-DCLAWDIN_STUB_IDF_5_5=1"], [GLUE], True),
         ("relay con la consola de fábrica del S3 (UART0 + USB-Serial-JTAG secundaria)",
          ["-DCONFIG_ESP_CONSOLE_UART_DEFAULT=1", "-DCONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=1"], [GLUE], True),
-        ("relay sin esp-mqtt (plan B)", ["-DCONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=1"], [GLUE], False),
+        ("relay sin esp-mqtt (plan B)", ["-DCONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=1"] + usj, [GLUE], False),
     ]

@@ -36,6 +36,19 @@ Cómo se mueven los datos entre el aparato, el servidor de voz, Clawdin Studio, 
                                     Groq u OpenAI     Anthropic      Microsoft Edge TTS   Open-Meteo
 ```
 
+Y dos caminos más, que no pasan por la placa de la misma manera:
+
+```
+Claude Code (hooks en tu PC) ──TLS──▶ broker MQTT (EMQX / HiveMQ) ◀──MQTT TLS── tarea clawdin_relay (WiFi)
+   clawdin/<id>/req, evt (firmados con HMAC) ─────────────────────────────────▶ RelayCore ─▶ director
+   ◀── clawdin/<id>/dec, presence (firmados) ◀─────────────────────────────────── decisión de un prompt "r-<id>"
+   (ver relay.md)
+
+navegador (Hablar) ──wss /api/voice/ws──▶ Caddy ─▶ studio:8080 ──http://xiaozhi:8003 (token del OTA)──▶ xiaozhi-server
+                                                              └──ws://xiaozhi:8000 (red interna)───────▶ (como un aparato virtual)
+   (ver hablar.md)
+```
+
 | Pieza | Dónde | Qué decide |
 |---|---|---|
 | `FaceEngine` | `firmware/face` | Cómo se ve cada gesto, cuadro por cuadro (port exacto del mockup). |
@@ -46,8 +59,10 @@ Cómo se mueven los datos entre el aparato, el servidor de voz, Clawdin Studio, 
 | `clawdin_claude` | `server/clawdin/llm` | Persona, conversión al formato de Anthropic, streaming, herramientas, errores hablados. |
 | `clawdin_robot` | `server/clawdin/tts` | Texto → voz de robotito (Edge es-AR + efecto). |
 | `deploy` | `server/clawdin/deploy`, `deploy/` | Instala los puentes en el server, arma la config desde el `.env`, TLS, el Studio como otro servicio. |
-| Clawdin Studio (página) | `studio/` | La web que usás desde Chrome o Edge: instalar por USB (Web Serial + esptool-js), consola serie, subir versiones y elegir la del OTA, elegir la voz. Valida los builds antes de subirlos. |
+| Clawdin Studio (página) | `studio/` | La web que usás desde Chrome o Edge: instalar por USB (Web Serial + esptool-js), consola serie (y mandarle a la placa la línea del relay), subir versiones y elegir la del OTA, elegir la voz, charlar (Hablar). Valida los builds antes de subirlos. |
 | Clawdin Studio (API) | `server/clawdin/studio_api` | Token, versiones de firmware (validación de las imágenes de ESP-IDF), qué versión se ofrece por OTA (`data/bin`), la voz activa (`settings.json`) y las muestras. Sirve también la página. |
+| Hablar (puente de voz) | `server/clawdin/studio_api/voice_bridge.py`, `studio/js/talk.js` | Tickets de un solo uso y el puente entre el WebSocket del navegador y xiaozhi por la red interna; en la página, el audio (Opus por WebCodecs), los estados y la carita. Ver [hablar.md](hablar.md). |
+| Capa BLE | `firmware/clawdin/ble`, `tools/ble` | El protocolo Hardware Buddy de Claude Desktop por NimBLE, con Secure Connections y la clave en la pantalla; vuelve a revisar cada decisión antes de mandarla. Ver [ble.md](ble.md). |
 | Relay de Claude Code | `tools/relay`, `firmware/clawdin/relay` | Lejos de la compu: los permisos de Claude Code por un broker MQTT con TLS y HMAC, por el mismo camino de permisos del director; los destructivos y lo que no se decide en 30 s vuelven a la compu. Ver [relay.md](relay.md). |
 | CI del firmware | `.github/workflows`, `tools/ci` | Arma xiaozhi-esp32 con Clawdin, compila con ESP-IDF 6.1, pone la versión (`PROJECT_VER`) y la URL de OTA, y empaqueta la imagen completa, la app y `version.json`. |
 
@@ -127,9 +142,9 @@ Tiempo hasta la primera palabra, estimado: VAD 0,2 s + ASR (sin medir desde el V
 - El clima no frena el turno: el texto reconocido se manda al aparato antes de consultar Open-Meteo, que corre en segundo plano.
 - "Callate" corta lo que está diciendo (`handleAbortMessage`) y cierra la sesión.
 
-## 4. Claude Code y los permisos (BLE)
+## 4. Claude Code y los permisos (BLE y relay)
 
-La capa BLE (`firmware/clawdin/ble`) habla el protocolo "Hardware Buddy" de Claude Desktop por el servicio Nordic UART, con LE Secure Connections y bonding (la clave de 6 dígitos sale en la pantalla). Cómo emparejar, la seguridad y los límites: [ble.md](ble.md).
+Los permisos le llegan al director por dos caminos, con la misma interfaz (`OnBuddyHeartbeat` con un prompt): la capa BLE (`firmware/clawdin/ble`), que habla el protocolo "Hardware Buddy" de Claude Desktop por el servicio Nordic UART, con LE Secure Connections y bonding (la clave de 6 dígitos sale en la pantalla; ver [ble.md](ble.md)), y el relay por MQTT (`firmware/clawdin/relay`), para cuando no estás en la compu (ver [relay.md](relay.md) y "4b" más abajo).
 
 ```
 Claude Desktop ──BLE "Claude Clawdin"──▶ capa BLE ─▶ ClawdinFaceDisplay
@@ -144,16 +159,33 @@ director, con un permiso pendiente (capa "permiso", cara esperando, ícono segú
    giro ≥ 180° horario por el anillo  → "approved"     (salvo comando destructivo → en_la_compu, "needs_pc")
    deslizar hacia abajo o BOOT 1 s    → "denied"
    30 s sin decisión                  → "no_decision"  (cartel "Te esperan en la compu")
-   ─▶ clawdin_on_approval_decision(prompt_id, outcome) ─▶ capa BLE ─▶ Claude Desktop
-      approved → {"cmd":"permission","id":…,"decision":"once"}   denied → "deny"   needs_pc, no_decision → nada
+   ─▶ callback de la placa:
+      prompt "r-<id>" con el relay configurado ─▶ clawdin_relay_on_approval_decision ─▶ MQTT clawdin/<id>/dec (4b)
+      el resto ─▶ clawdin_on_approval_decision(prompt_id, outcome) ─▶ capa BLE ─▶ Claude Desktop
+         approved → {"cmd":"permission","id":…,"decision":"once"}   denied → "deny"   needs_pc, no_decision → nada
 ```
 
-- Comandos destructivos (`rm -rf`, `git push --force`/`-f`, `git reset --hard`, `Remove-Item -Recurse`, `rd /s`, `del /f`, `format`, `mkfs`, `dd if=`, `:(){`, `> /dev/sd` y variantes cercanas, incluidos los alias de PowerShell y las líneas cortadas): el giro no aprueba, rechazar sí funciona. Un comando que no entra entero en el aparato, o que la PC marca como destructivo, también va a la compu.
+- Comandos destructivos (`rm -rf`, `git push --force`/`-f`, `git reset --hard`, `Remove-Item -Recurse`, `rd /s`, `del /f`, `format`, `mkfs`, `dd if=`, `:(){`, `> /dev/sd` y variantes cercanas, incluidos los alias de PowerShell y las líneas cortadas): el giro no aprueba, rechazar sí funciona. Un comando que no llega entero al aparato (más de 511 caracteres, caracteres de control), o que la PC marca como destructivo, también va a la compu.
+- **Lo que se aprueba con el cartel cortado no es igual por los dos caminos.** El cartel es una sola línea ("Bash: npm test", unos 35 caracteres). Por el relay, lo que no entra se decide en la compu (ni se manda; y si llega, el adaptador lo marca). Por BLE, un comando seguro que llegó entero pero no entra en la línea se ve cortado con ".." y el anillo lo aprueba igual. Ver [ble.md](ble.md#seguridad).
 - Se ignoran toques y BOOT que empezaron antes de que el permiso estuviera 600 ms en pantalla de verdad (sin otro gesto encima, pantalla prendida).
 - Con un permiso pendiente no hay festejos; se postergan. De noche tampoco.
 - El modo bolsillo apaga la pantalla pero sigue procesando permisos y eventos.
 - La capa BLE vuelve a revisar antes de mandar `once`: nada destructivo, sólo el permiso pendiente, una vez, con el enlace cifrado.
+- Los ids `r-...` son del relay. Si Claude Desktop mandara uno así, la capa BLE lo pasa al director con un alias (`~...`) para que su decisión no se la quede el relay.
 
+### 4b. El relay por MQTT
+
+```
+PermissionRequest ─▶ clawdin_relay.py (tu PC): destructivo, largo, pregunta, estás en la compu ─▶ no decide
+   ─TLS─▶ presence (retenida) de Clawdin: offline o ble:true ─▶ no decide
+   ─TLS─▶ clawdin/<id>/req {tool, hint} firmado ─▶ broker ─▶ tarea clawdin_relay: firma, hora (NTP), nonce
+          ─▶ RelayBuddyAdapter ─▶ OnBuddyHeartbeat(prompt "r-<id>") ─▶ director (igual que arriba)
+          ◀─ clawdin/<id>/dec {ref, outcome} firmado ◀─ clawdin_relay_on_approval_decision
+   approved ─▶ allow   denied ─▶ deny   needs_pc / no_decision / 33 s ─▶ el cuadro de siempre en la compu
+```
+
+- Con Claude Desktop conectado por BLE manda Claude Desktop: el relay publica `presence {ble: true}`, la PC no le manda pedidos y, en el aparato, nada del relay llega al director (el adaptador mira `clawdin_buddy_ble_connected()` antes de cada heartbeat).
+- La configuración (broker, usuario, clave HMAC, id) entra una vez por la consola del USB-C (Studio → Consola → Mandar a la placa) y queda en NVS (`clawdin_relay`).
 ## 5. La cara, cuadro por cuadro
 
 ```
@@ -173,7 +205,8 @@ Estimado en la PC (píxeles cambiados a 10 Mpx/s, sin CASET/RASET ni cuadros com
 navegador ──HTTPS──▶ Caddy ──▶ studio:8080 (python -m clawdin.studio_api)
                                ├─ /          la página (studio/: HTML, CSS y módulos de JS)
                                ├─ /api/...   JSON, con Authorization: Bearer <STUDIO_TOKEN>
-                               └─ /files/... firmware y muestras de voz (sin token, sólo lectura)
+                               ├─ /files/... firmware y muestras de voz (sin token, sólo lectura)
+                               └─ /api/voice/ws  Hablar (con ticket) ──red interna──▶ xiaozhi:8003 (token), xiaozhi:8000 (ws)
               │ escribe                                           │ escribe (al elegir el OTA)
               ▼                                                   ▼
     studio-data: settings.json, firmware/<versión>/       ota-bin: <placa>_<versión>.bin
@@ -228,7 +261,7 @@ Clawdin  GET de esa URL (sin Device-Id: Caddy la deja pasar) ─▶ la otra part
 - La app va firmada (RSA-3072, el esquema de secure boot v2, pero sin secure boot por hardware: no se queman eFuses). Al actualizar por OTA, el aparato sólo acepta apps firmadas con una clave del bloque de firma de la app que está corriendo. Alguien con el token del Studio o con acceso a `data/bin` ya no puede mandarle cualquier firmware: necesita la clave, que vive en un secret de GitHub. Si la clave se pierde, hay que grabar por USB un build firmado con una nueva.
 - La versión de `version.json` tiene que ser la que lleva la app adentro (`esp_app_desc_t`): si no, el aparato vería siempre "una versión nueva" y se actualizaría en cada encendido.
 - Nunca baja de versión, el server cachea `data/bin` 30 segundos y el aparato pregunta sólo al encenderse.
-- Por USB se graba la imagen completa desde 0x0: se borra lo que el aparato guarda en NVS (WiFi, tokens, modo). Por OTA sólo cambia la partición de la app.
+- Por USB se graba la imagen completa desde 0x0: se borra lo que el aparato guarda en NVS (WiFi, tokens, modo, emparejamientos BLE y configuración del relay; hay que volver a emparejar y a mandar la línea del relay). Por OTA sólo cambia la partición de la app.
 - El detalle de la compilación, las versiones y los archivos de cada build está en [tools/ci/README.md](../tools/ci/README.md).
 
 ## 8. Configuración y secretos
@@ -250,7 +283,7 @@ python app.py ─▶ load_config: config.yaml de fábrica + data/.config.yaml (m
 - Las claves de Anthropic, Groq y OpenAI tampoco quedan en `data/.config.yaml` (que vive en un volumen persistente): la plantilla las pone como `$${VAR}`, el archivo queda con `${VAR}` y los proveedores de Clawdin las leen del entorno del contenedor. La única que queda escrita es `CLAWDIN_AUTH_KEY`, porque el server la lee sólo de `server.auth_key`.
 - Si falta una clave, el contenedor no arranca y el log dice cuál.
 - Caddy sólo recibe `CLAWDIN_DOMAIN` y `CLAWDIN_DEVICE_ID`.
-- El Studio no lee el `.env` entero: `docker-compose.yml` le pasa sólo `STUDIO_TOKEN`, `STUDIO_ORIGIN`, `CLAWDIN_DOMAIN`, `CLAWDIN_VISION_URL`, `STUDIO_EXPECTED_OTA_URL`, `STUDIO_TRUSTED_PROXIES` y `CLAWDIN_TTS_PRESET`. Tampoco monta `data/` (donde está `data/.config.yaml`): sólo `data/studio` y `data/bin`, los dos volúmenes que comparte con xiaozhi. Corre con el disco de la imagen de sólo lectura y sin capacidades de Linux.
+- El Studio no lee el `.env` entero: `docker-compose.yml` le pasa sólo `STUDIO_TOKEN`, `STUDIO_ORIGIN`, `CLAWDIN_DOMAIN`, `CLAWDIN_VISION_URL`, `STUDIO_EXPECTED_OTA_URL`, `STUDIO_TRUSTED_PROXIES` y `CLAWDIN_TTS_PRESET`, y las de Hablar (`STUDIO_VOICE_WS_URL`, `STUDIO_VOICE_OTA_URL`, `STUDIO_VOICE_DEVICE_ID`, `STUDIO_VOICE_MAX_SECONDS` y `STUDIO_VOICE_IDLE_SECONDS`); ninguna clave de las APIs. Tampoco monta `data/` (donde está `data/.config.yaml`): sólo `data/studio` y `data/bin`, los dos volúmenes que comparte con xiaozhi. Corre con el disco de la imagen de sólo lectura y sin capacidades de Linux.
 - En GitHub, `CLAWDIN_OTA_URL` es una variable del repo (no un secreto: queda adentro del firmware). El único secret es `CLAWDIN_SIGNING_KEY`, la clave con la que se firma la app: entra al paso que la escribe en un archivo del runner (nunca a un script con `${{ }}` ni a un artefacto) y se borra al terminar, falle lo que falle.
 
 ## 9. Qué sale a Internet y qué se guarda
@@ -264,14 +297,17 @@ python app.py ─▶ load_config: config.yaml de fábrica + data/.config.yaml (m
 | Let's Encrypt | El dominio | Al sacar o renovar el certificado |
 | unpkg (desde tu navegador) | El pedido de ESP Web Tools 10.4.0 | Sólo si usás el plan B del instalador (esptool-js sale del propio Studio) |
 | GitHub | El código del repo (privado) | En cada build de la CI; los artefactos y releases quedan ahí |
+| Broker MQTT (EMQX o HiveMQ, si usás el relay) | La herramienta y el texto de cada permiso que se manda (TLS los cifra en el camino, no al broker), los avisos ("te necesita", "terminó") y la presencia de Clawdin. No puede aprobar nada: todo va firmado con HMAC | Cuando Claude Code pide un permiso y no estás en la compu, en cada aviso, y la presencia cada 5 minutos |
+| Servidores NTP (`pool.ntp.org`, `time.google.com`, `time.cloudflare.com`) | Un pedido UDP desde el aparato | Con el relay configurado: al arrancar y cada 6 horas |
 
 Con esta config no se usan los servicios en China que trae xiaozhi-server de fábrica: la geolocalización por IP (whois.pconline.com.cn), el clima de QWeather y el panel de administración.
 
 Qué se guarda:
 
-- **Aparato (NVS):** tokens acumulados y de hoy, festejos de hoy, si ya "nació", modo oficina/drama, brillo y volumen. De Claude Desktop: el nombre y el dueño que manda, los aprobados y rechazados, y las claves de los emparejamientos BLE.
+- **Aparato (NVS):** tokens acumulados y de hoy, festejos de hoy, si ya "nació", modo oficina/drama, brillo y volumen. De Claude Desktop (espacio `clawdin_ble`): el nombre y el dueño que manda, los aprobados y rechazados, y las claves de los emparejamientos BLE. Del relay (espacio `clawdin_relay`): broker, usuario y clave del aparato en el broker, clave HMAC e id. Nada de esto va cifrado (no hay cifrado de flash ni de NVS).
 - **Servidor:** nada de la charla entre sesiones (`Memory: nomem`); los WAV temporales se borran (`delete_audio: true`). Los logs (`tmp/server.log`) tienen los textos reconocidos. El Studio guarda la voz elegida, el firmware subido y la versión ofrecida por OTA.
-- **Navegador:** el token del Studio, sólo mientras está abierta la pestaña (`sessionStorage`), y el tema claro u oscuro.
+- **Navegador:** el token del Studio, sólo mientras está abierta la pestaña (`sessionStorage`), y el tema claro u oscuro. Lo que se manda a la placa por la consola se recuerda sólo en memoria, para tapar su eco.
+- **PC (si usás el relay):** `~/.clawdin/relay.json` (broker, usuario y clave de la PC, clave HMAC; legible sólo por tu usuario) y `~/.clawdin/relay.log` (qué pasó con cada permiso, sin comandos ni claves).
 
 ## 10. Tests que cubren las uniones
 
@@ -298,3 +334,9 @@ Qué se guarda:
 | CI ↔ Studio (`version.json`, nombres de los archivos, de `release_meta.py package` hasta `data/bin`) | `tools/ci/tests/test_release_meta.py`, `test_studio_pipeline.py` |
 | CI ↔ xiaozhi-esp32 (`overlay.sh`, `scripts/build.py`) | `tools/ci/tests/test_overlay.py`, `test_build_in_idf.py` |
 | Lo que se sube a git (tamaño, secretos, binarios) | `tools/ci/tests/test_repo.py` |
+| Relay: protocolo firmado C++ ↔ Python (los mismos vectores) | `firmware/clawdin/tests/relay_vectors.json` en `test_relay.cc` (fw-host) y `tools/relay/tests/test_vectors.py` (relay) |
+| Relay: hook de Claude Code ↔ broker MQTT falso ↔ Clawdin de mentira | `tools/relay/tests/test_hook.py` |
+| Relay: adaptador ↔ director real; traspaso a BLE sin cerrar el prompt de Claude Desktop; consola del USB-C | `firmware/clawdin/tests/test_relay.cc` |
+| Hablar: puente ↔ `AuthManager` y `_handle_auth` reales de xiaozhi-server; `talk.js` ↔ Studio | `server/tests/test_studio_voice.py`, `server/tests/studio_voice_client.mjs` |
+| Hablar: el nginx de la guía pasa el WebSocket | `server/tests/test_deploy_studio.py` |
+| Piezas impresas ↔ medidas de la placa (holguras, paredes, estabilidad) | `design/3d/tests` |

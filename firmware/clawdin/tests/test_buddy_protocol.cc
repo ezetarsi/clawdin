@@ -325,6 +325,13 @@ TEST(buddy_ids_are_echoed_exactly) {
     CHECK(alias3[0] == '~');
     CHECK(f.link.OnApprovalDecision(alias3.c_str(), "denied", f.now) == DecisionResult::SentDeny);
     CHECK(f.LastSent().find("\"id\":\"a\\u0000b\"") != std::string::npos);
+    // "r-..." es del relay (la placa le ofrece primero esas decisiones): uno
+    // de Claude Desktop así viaja con alias y su decisión vuelve por acá.
+    f.Prompt("\"r-desktop\"", "Bash", "\"ls\"");
+    const std::string alias4 = f.LastHb().prompt.id;
+    CHECK(alias4[0] == '~');
+    CHECK(f.link.OnApprovalDecision(alias4.c_str(), "approved", f.now) == DecisionResult::SentOnce);
+    CHECK(f.LastSent().find("\"id\":\"r-desktop\"") != std::string::npos);
 }
 
 TEST(buddy_nothing_is_sent_without_an_encrypted_link) {

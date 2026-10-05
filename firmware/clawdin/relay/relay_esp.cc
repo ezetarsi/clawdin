@@ -3,6 +3,7 @@
 
 #include <esp_console.h>
 #include <esp_crt_bundle.h>
+#include <esp_idf_version.h>
 #include <esp_log.h>
 #include <esp_netif.h>
 #include <esp_random.h>
@@ -17,14 +18,16 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#include <cstdio>
+#include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <string>
 #include <vector>
 
 #include "clawdin_face_display.h"
+#include "console_line.h"
 #include "relay_buddy_adapter.h"
 #include "relay_config.h"
 #include "relay_core.h"
@@ -40,6 +43,20 @@
 #pragma message("Clawdin relay: mqtt_client.h (esp-mqtt) not found, the relay is built without MQTT")
 #endif
 
+// The board's console (USB-Serial-JTAG as the primary one) is read by our own
+// task with the driver's API, not by ESP-IDF's REPL: see StartConsole().
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG && __has_include(<driver/usb_serial_jtag.h>) && \
+    __has_include(<driver/usb_serial_jtag_vfs.h>)
+#include <driver/usb_serial_jtag.h>
+#include <driver/usb_serial_jtag_vfs.h>
+#define CLAWDIN_RELAY_OWN_CONSOLE 1
+#else
+#define CLAWDIN_RELAY_OWN_CONSOLE 0
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+#pragma message("Clawdin relay: driver/usb_serial_jtag.h not found, the console runs on ESP-IDF's REPL")
+#endif
+#endif
+
 #define TAG "ClawdinRelay"
 
 namespace clawdin {
@@ -51,6 +68,15 @@ constexpr const char kNvsKey[] = "cfg";
 constexpr const char* kNtpServers[] = {"pool.ntp.org", "time.google.com", "time.cloudflare.com"};
 constexpr int64_t kNtpResyncUs = 6LL * 3600 * 1000 * 1000;
 constexpr uint32_t kTaskStack = 6144;
+#if CLAWDIN_RELAY_HAS_MQTT
+// esp-mqtt's task: below xiaozhi's audio (audio_output 4, audio_afe 3), like
+// the relay task; the 30 s keepalive does not mind the latency. Its default
+// (5) would let a TLS handshake (P-256 in software) stall the audio.
+constexpr int kMqttTaskPriority = 2;
+constexpr int kMqttTaskStack = 6144;
+#endif
+// Under this much free stack (bytes) the log warns: raise the stack.
+constexpr uint32_t kStackWarnBytes = 1024;
 
 // ---------------------------------------------------------------- crypto
 
@@ -187,6 +213,10 @@ public:
           }),
           core_(PsaHmac, EspRandom, &adapter_) {
         decisions_ = xQueueCreate(8, sizeof(PendingDecision));
+        // clawdin_buddy_ble_connected() is an atomic load: it can be read
+        // under mutex_. The adapter drops what would reach the director while
+        // Claude Desktop is connected and the core does not know it yet.
+        adapter_.SetBleProbe([] { return clawdin_buddy_ble_connected(); });
     }
 
     bool LoadSettings() {
@@ -234,6 +264,8 @@ public:
         std::printf("relay: %u mensajes aceptados, %u rechazados (último: %s), %u decisiones\n",
                     static_cast<unsigned>(s.accepted), static_cast<unsigned>(s.rejected), ErrorName(s.last_error),
                     static_cast<unsigned>(s.decisions));
+        std::printf("relay: pila libre mínima: tarea del relay %u bytes, tarea de MQTT %u bytes (0: sin medir)\n",
+                    static_cast<unsigned>(relay_stack_low_.load()), static_cast<unsigned>(mqtt_stack_low_.load()));
     }
 
     void Run() {
@@ -244,16 +276,18 @@ public:
         for (;;) {
             PendingDecision d;
             const bool got = decisions_ != nullptr && xQueueReceive(decisions_, &d, pdMS_TO_TICKS(1000)) == pdTRUE;
-            // Outside mutex_: the BLE layer may take its own locks (no lock order
-            // between the two modules). It must not block (relay_esp.h).
+            // An atomic load (relay_esp.h): it does not block.
             const bool ble = clawdin_buddy_ble_connected();
             {
                 std::lock_guard<std::mutex> lock(mutex_);
+                // The decision first: one taken on the device just before
+                // Claude Desktop connected still reaches the PC.
                 if (got) core_.OnApprovalDecision(d.prompt_id, d.outcome, UtcNow());
                 core_.SetBleLink(ble, UtcNow());
                 core_.Tick(UtcNow(), NowMs());
             }
             FlushOutbox();
+            NoteStack(&relay_stack_low_, "del relay");
             if (esp_timer_get_time() - last_sync_us > kNtpResyncUs) {
                 SyncClock();  // a failure keeps the previous offset
                 last_sync_us = esp_timer_get_time();
@@ -284,6 +318,17 @@ private:
         outbox_.push_back({topic, payload, retain});
     }
 
+    static void NoteStack(std::atomic<uint32_t>* low, const char* task) {
+        // ESP-IDF's FreeRTOS counts the stack in bytes; the high-water mark is
+        // already the minimum since the task started.
+        const uint32_t free_bytes = static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr));
+        const uint32_t before = low->exchange(free_bytes);
+        if (free_bytes < kStackWarnBytes && (before == 0 || before >= kStackWarnBytes)) {
+            ESP_LOGW(TAG, "A la tarea %s le quedan %u bytes de pila: hay que subirla", task,
+                     static_cast<unsigned>(free_bytes));
+        }
+    }
+
     void FlushOutbox() {
         std::vector<Outgoing> pending;
         {
@@ -293,8 +338,11 @@ private:
 #if CLAWDIN_RELAY_HAS_MQTT
         for (const Outgoing& m : pending) {
             if (client_ == nullptr) break;
-            // enqueue: never blocks on the network; esp-mqtt sends it from its
-            // task (and keeps QoS 1 messages across reconnections).
+            // enqueue: esp-mqtt sends it from its task (and keeps QoS 1
+            // messages across reconnections). It does not wait for the
+            // network, but it does wait for esp-mqtt's lock, which its task
+            // holds while connecting (DNS, TCP and TLS): the relay task may
+            // stall here a few seconds. Nothing time-critical runs on it.
             if (esp_mqtt_client_enqueue(client_, m.topic.c_str(), m.payload.data(),
                                         static_cast<int>(m.payload.size()), 1, m.retain ? 1 : 0, true) < 0) {
                 ESP_LOGW(TAG, "No pude encolar el mensaje para %s", m.topic.c_str());
@@ -310,6 +358,11 @@ private:
     }
 
     void HandleEvent(esp_mqtt_event_handle_t event, int32_t event_id) {
+        NoteStack(&mqtt_stack_low_, "de MQTT");
+        // The BLE link right now, not the one the relay task saw up to a
+        // second ago: the presence published on connecting and a message that
+        // arrives just after Claude Desktop connected must already see it.
+        const bool ble = clawdin_buddy_ble_connected();
         switch (static_cast<esp_mqtt_event_id_t>(event_id)) {
             case MQTT_EVENT_CONNECTED: {
                 ESP_LOGI(TAG, "Conectado al broker");
@@ -317,6 +370,7 @@ private:
                 esp_mqtt_client_subscribe_single(client_, evt_topic_.c_str(), 1);
                 {
                     std::lock_guard<std::mutex> lock(mutex_);
+                    core_.SetBleLink(ble, UtcNow());
                     core_.OnConnected(UtcNow());
                 }
                 FlushOutbox();
@@ -338,6 +392,7 @@ private:
                 const std::string topic(event->topic, static_cast<size_t>(event->topic_len));
                 {
                     std::lock_guard<std::mutex> lock(mutex_);
+                    core_.SetBleLink(ble, UtcNow());
                     core_.OnMessage(topic, event->data, static_cast<size_t>(event->data_len), UtcNow(), NowMs());
                     const RelayStats& s = core_.stats();
                     if (s.last_error != Error::None && s.rejected != logged_rejections_) {
@@ -383,7 +438,8 @@ private:
         cfg.session.last_will.retain = 1;
         cfg.network.reconnect_timeout_ms = 10000;
         cfg.buffer.size = 2048;
-        cfg.task.stack_size = 6144;
+        cfg.task.priority = kMqttTaskPriority;
+        cfg.task.stack_size = kMqttTaskStack;
         client_ = esp_mqtt_client_init(&cfg);
         if (client_ == nullptr) {
             ESP_LOGE(TAG, "esp_mqtt_client_init falló");
@@ -412,6 +468,8 @@ private:
     QueueHandle_t decisions_ = nullptr;
     std::atomic<bool> clock_ok_{false};
     std::atomic<int64_t> utc_at_boot_{0};
+    std::atomic<uint32_t> relay_stack_low_{0};
+    std::atomic<uint32_t> mqtt_stack_low_{0};
 #if CLAWDIN_RELAY_HAS_MQTT
     uint32_t logged_rejections_ = 0;
     // esp-mqtt keeps pointers to these strings: they live as long as the client.
@@ -494,20 +552,122 @@ void RegisterCommand(const char* name, const char* help, esp_console_cmd_func_t 
     if (err != ESP_OK) ESP_LOGW(TAG, "No pude registrar el comando %s: %s", name, esp_err_to_name(err));
 }
 
+void RegisterCommands() {
+    RegisterCommand(kConfigCommand, "Configura el relay de Claude Code (la línea de install_relay.py --device-line)",
+                    CmdConfig);
+    RegisterCommand("clawdin-relay-estado", "Estado del relay de Claude Code (sin claves)", CmdStatus);
+    RegisterCommand("clawdin-relay-borrar", "Borra la configuración del relay de Claude Code", CmdClear);
+}
+
+constexpr size_t kConsoleLineMax = 1024;
+
+#if CLAWDIN_RELAY_OWN_CONSOLE
+// Why not ESP-IDF's REPL on USB-Serial-JTAG: it installs the driver with a
+// 256-byte receive ring whose ISR drops what does not fit (the host gets no
+// NAK), and linenoise in "dumb" mode (the Studio does not answer its ESC[5n
+// probe) reads one byte at a time with an echo and an fsync per byte. The
+// Studio writes the ~300-byte configuration line in one go, so it arrived cut
+// ("no es base64 válido"); the echo sent the key back, and the probe held up
+// every boot for 500 ms. Here: a 1.5 KB ring (the longest line, 1024, plus
+// \r\n fits whole), our own task reading lines without echo, and
+// esp_console_run for the commands.
+constexpr uint32_t kConsoleRxBuffer = 1536;
+constexpr uint32_t kConsoleTxBuffer = 256;  // ESP-IDF's default
+// Runs the commands (NVS writes): internal RAM, like ESP-IDF's REPL task.
+constexpr uint32_t kConsoleStack = 4096;
+
+void RunConsoleLine(const std::string& line) {
+    int ret = 0;
+    const esp_err_t err = esp_console_run(line.c_str(), &ret);
+    if (err == ESP_ERR_NOT_FOUND) {
+        // Only the command's name: the rest may carry secrets.
+        const size_t name_len = std::min<size_t>(line.find(' '), 40);
+        std::printf("consola: no conozco el comando %.*s\n", static_cast<int>(name_len), line.c_str());
+    } else if (err != ESP_OK && err != ESP_ERR_INVALID_ARG) {
+        std::printf("consola: no pude correrlo (%s)\n", esp_err_to_name(err));
+    }
+    std::fflush(stdout);
+}
+
+void ConsoleTask(void* arg) {
+    (void)arg;
+    ConsoleLineReader reader(kConsoleLineMax);
+    uint8_t chunk[64];
+    for (;;) {
+        const int n = usb_serial_jtag_read_bytes(chunk, sizeof(chunk), portMAX_DELAY);
+        for (int i = 0; i < n; i++) {
+            switch (reader.Feed(static_cast<char>(chunk[i]))) {
+                case ConsoleLineReader::Result::Line:
+                    RunConsoleLine(reader.line());
+                    reader.Wipe();
+                    break;
+                case ConsoleLineReader::Result::TooLong:
+                    std::printf("consola: la línea tiene más de %u caracteres: no la usé\n",
+                                static_cast<unsigned>(kConsoleLineMax));
+                    std::fflush(stdout);
+                    break;
+                case ConsoleLineReader::Result::None:
+                    break;
+            }
+        }
+        std::memset(chunk, 0, sizeof(chunk));
+    }
+}
+
+void StartConsole() {
+    esp_console_config_t config = ESP_CONSOLE_CONFIG_DEFAULT();
+    config.max_cmdline_length = kConsoleLineMax + 1;
+    config.max_cmdline_args = 8;
+    const esp_err_t err = esp_console_init(&config);
+    if (err != ESP_OK) {
+        // ESP_ERR_INVALID_STATE: someone else runs a console; it gets our commands.
+        ESP_LOGW(TAG, "La consola ya estaba iniciada (%s): sólo agrego los comandos", esp_err_to_name(err));
+        RegisterCommands();
+        return;
+    }
+    RegisterCommands();
+    if (usb_serial_jtag_is_driver_installed()) {
+        ESP_LOGW(TAG, "Otro ya instaló el driver de USB-Serial-JTAG: la consola del relay no lee");
+        return;
+    }
+    // Drain what the console wrote without the driver before switching.
+    std::fflush(stdout);
+    fsync(fileno(stdout));
+    usb_serial_jtag_driver_config_t usj = {};
+    usj.tx_buffer_size = kConsoleTxBuffer;
+    usj.rx_buffer_size = kConsoleRxBuffer;
+    const esp_err_t install = usb_serial_jtag_driver_install(&usj);
+    if (install != ESP_OK) {
+        ESP_LOGW(TAG, "No pude instalar el driver de USB-Serial-JTAG (%s): la consola no lee",
+                 esp_err_to_name(install));
+        return;
+    }
+    // stdout (logs, printf) through the driver too, like ESP-IDF's REPL does:
+    // without a PC on the USB-C it drops the bytes after 50 ms, it does not block.
+    usb_serial_jtag_vfs_use_driver();
+    if (xTaskCreate(ConsoleTask, "clawdin_console", kConsoleStack, nullptr, 2, nullptr) != pdPASS) {
+        ESP_LOGW(TAG, "No pude crear la tarea de la consola");
+    }
+}
+
+#else  // ESP-IDF's REPL: a UART console, or USB-Serial-JTAG without the driver's headers
+
 // A REPL on the PRIMARY console port: the Studio's console writes one line
-// and gets the answer. The board's config.json makes USB-Serial-JTAG (its
-// USB-C) the primary console: ESP-IDF only reads input there when it is the
-// primary one (as secondary it is output only, and its REPL API is not even
-// declared). With a UART console the REPL goes to the UART; with none, there
-// is no REPL. If someone else already started the console, only the commands
-// are added to it.
+// and gets the answer. ESP-IDF only reads input on USB-Serial-JTAG when it is
+// the primary console (as secondary it is output only). With none, there is
+// no REPL. If someone else already started the console, only the commands are
+// added to it.
 void StartConsole() {
     esp_console_repl_t* repl = nullptr;
     esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
-    repl_config.max_cmdline_length = 1024;
+    repl_config.max_cmdline_length = kConsoleLineMax;
     repl_config.prompt = "clawdin>";
     repl_config.max_history_len = 0;  // the configuration line has secrets: no history
-#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 0)
+    // 6.1 keeps esp_console_new_repl_usb_serial_jtag only as a shim to be
+    // removed (IDF-14810) that calls this one.
+    const esp_err_t err = esp_console_new_repl_stdio(&repl_config, &repl);
+#elif CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
     esp_console_dev_usb_serial_jtag_config_t hw_config = ESP_CONSOLE_DEV_USB_SERIAL_JTAG_CONFIG_DEFAULT();
     const esp_err_t err = esp_console_new_repl_usb_serial_jtag(&hw_config, &repl_config, &repl);
 #elif CONFIG_ESP_CONSOLE_UART_DEFAULT || CONFIG_ESP_CONSOLE_UART_CUSTOM
@@ -522,14 +682,13 @@ void StartConsole() {
         ESP_LOGW(TAG, "Consola ya iniciada o sin puerto (%s): sólo agrego los comandos", esp_err_to_name(err));
         repl = nullptr;
     }
-    RegisterCommand(kConfigCommand, "Configura el relay de Claude Code (la línea de install_relay.py --device-line)",
-                    CmdConfig);
-    RegisterCommand("clawdin-relay-estado", "Estado del relay de Claude Code (sin claves)", CmdStatus);
-    RegisterCommand("clawdin-relay-borrar", "Borra la configuración del relay de Claude Code", CmdClear);
+    RegisterCommands();
     if (repl != nullptr && esp_console_start_repl(repl) != ESP_OK) {
         ESP_LOGW(TAG, "No pude arrancar la consola");
     }
 }
+
+#endif  // CLAWDIN_RELAY_OWN_CONSOLE
 
 void TaskEntry(void* arg) {
     static_cast<Runtime*>(arg)->Run();

@@ -47,14 +47,15 @@ export function renderStatus(state) {
 
 const SHORTCUTS = [
   { path: '/firmware', icon: 'usb', title: 'Instalar por USB', text: 'Grabá el firmware con el cable, desde el navegador.' },
-  { path: '/consola', icon: 'terminal', title: 'Ver la consola', text: 'Lo que Clawdin escribe por el USB, en vivo.' },
+  { path: '/consola', icon: 'terminal', title: 'Ver la consola', text: 'Lo que Clawdin escribe por el USB, en vivo, y mandarle la línea del relay.' },
   { path: '/actualizaciones', icon: 'download', title: 'Publicar una actualización', text: 'Subí un build y Clawdin se actualiza solo por WiFi.' },
   { path: '/voz', icon: 'speaker', title: 'Elegir la voz', text: 'Escuchá las voces de robotito y quedate con una.' },
+  { path: '/hablar', icon: 'mic', title: 'Hablar con Clawdin', text: 'Charlá desde la compu, sin la placa.' },
 ];
 
 export function renderHome() {
   return html`<div class="home-hero">
-    ${pageHeader('Clawdin Studio', 'Desde acá instalás el firmware, mirás la consola, publicás actualizaciones y elegís la voz de Clawdin.')}
+    ${pageHeader('Clawdin Studio', 'Desde acá instalás el firmware, mirás la consola, publicás actualizaciones, elegís la voz de Clawdin y charlás con él.')}
     <div class="home-mascot">
       ${renderMascot({ size: 88, className: 'mascot-hero' })}
       <p class="mascot-hint" aria-hidden="true">Hacele cosquillas</p>

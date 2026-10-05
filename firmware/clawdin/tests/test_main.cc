@@ -8,6 +8,7 @@ int main() {
     for (const auto& test : mini::Registry()) {
         const int before = mini::Failures();
         std::printf("[ RUN  ] %s\n", test.name);
+        std::fflush(stdout);  // si se cae, el log dice en qué prueba
         test.fn();
         const bool ok = mini::Failures() == before;
         if (!ok) failed_tests++;

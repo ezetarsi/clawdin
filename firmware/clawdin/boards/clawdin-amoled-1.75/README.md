@@ -16,7 +16,10 @@ Cambios respecto de la placa original:
 - VBUS del AXP2101: detecta el dock (`en_casa` y `upa`).
 - Sin apagado automático a los 5 minutos en batería: el modo bolsillo mantiene vivas las notificaciones.
 - Herramientas MCP: `self.clawdin.start_pomodoro`, `self.clawdin.stop_pomodoro`, `self.clawdin.set_drama_mode`.
+- BLE "Claude Clawdin" con Claude Desktop (`ble/`, [docs/ble.md](../../../../docs/ble.md)): la placa lo arranca con `StartBuddyBle`, y su `config.json` prende Bluetooth con NimBLE.
+- Relay de Claude Code por MQTT (`relay/`, [docs/relay.md](../../../../docs/relay.md)): la placa lo arranca con `clawdin::relay::Start` y le ofrece primero cada decisión de un permiso `r-...`.
+- Consola primaria por USB-Serial-JTAG (`CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y`; en el S3 de fábrica es la UART y el USB-C sólo escribe): el USB-C lee comandos, como la línea del relay.
 
-Ajustes en `config.h`: `CLAWDIN_DISPLAY_FPS` (30 por defecto) y `CLAWDIN_IMU_SCREEN_UP_SIGN` (signo del eje Z con la pantalla hacia arriba; hay que verificarlo en la placa real).
+Ajustes en `config.h`: `CLAWDIN_DISPLAY_FPS` (30 por defecto), `CLAWDIN_IMU_SCREEN_UP_SIGN` (signo del eje Z con la pantalla hacia arriba; hay que verificarlo en la placa real) y `CLAWDIN_BUDDY_BLE` (1; en 0 no prende el BLE con Claude Desktop).
 
 Instrucciones de instalación y compilación: `firmware/clawdin/README.md`.

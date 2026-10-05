@@ -1,4 +1,4 @@
-﻿# Corre todos los tests de Clawdin (Python, mockup, motor de caras, firmware en la PC, Clawdin Studio y la CI).
+﻿# Corre todos los tests de Clawdin (Python, mockup, motor de caras, firmware en la PC, Clawdin Studio, la CI, el relay, BLE y las piezas 3D).
 #
 #   powershell -ExecutionPolicy Bypass -File D:\clawdin\tools\run_tests.ps1
 #   powershell -ExecutionPolicy Bypass -File D:\clawdin\tools\run_tests.ps1 -Only server,face

@@ -17,7 +17,7 @@
 # reports and what xiaozhi-server's OTA matches) from that folder's config.json.
 #
 # Expected layout inside the xiaozhi checkout:
-#   main/clawdin/        <- firmware/clawdin  (director, render, display, drivers, ble)
+#   main/clawdin/        <- firmware/clawdin  (director, render, display, drivers, ble, relay)
 #   main/clawdin_face/   <- firmware/face     (include/, src/)
 #   main/boards/clawdin-amoled-1.75/   <- firmware/clawdin/boards/clawdin-amoled-1.75
 #   main/boards/clawdin-amoled-1.75c/  <- the same files + boards/clawdin-amoled-1.75c/config.json

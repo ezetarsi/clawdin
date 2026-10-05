@@ -21,6 +21,8 @@ xiaozhi sigue haciendo todo lo de voz (micrófono, wake word, WebSocket con el s
 | `ble/byte_ring.h`, `ble/notify_chunker.h` | La cola de bytes entre NimBLE y `clawdin_ble` (con huecos: un pedazo perdido nunca se pega) y las notificaciones partidas al MTU | No |
 | `ble/pairing_overlay.*` | El cartel con la clave de emparejamiento | No |
 | `ble/buddy_ble.*` | La capa BLE con NimBLE (servicio Nordic UART, seguridad, tareas, NVS) | Sí |
+| `relay/relay_core.*`, `relay/relay_codec.*`, `relay/relay_protocol.*`, `relay/relay_config.*`, `relay/relay_buddy_adapter.*`, `relay/console_line.h` | El relay de Claude Code por MQTT ([docs/relay.md](../../docs/relay.md)): mensajes firmados con HMAC, verificación, configuración, el adaptador al director y el lector de líneas de la consola | No |
+| `relay/relay_esp.*` | El glue del relay: esp-mqtt con TLS, PSA, NTP, NVS y la consola del USB-C | Sí |
 | `boards/clawdin-amoled-1.75/` | La placa de xiaozhi para Clawdin (`config.h`, `config.json`, el `.cc`) | Sí |
 | `cmake/clawdin.cmake` | Agrega las fuentes de Clawdin y del motor de caras a `main` | Sí |
 | `cmake/Kconfig.clawdin` | Las líneas que hay que sumar a `main/Kconfig.projbuild` | Sí |
@@ -36,7 +38,7 @@ BOOT ─────────────────────────
 VBUS y batería (AXP2101) ──────────────┼────▶  (decide)       ──▶ (aplica)   ──▶  (dibuja rects)
 acelerómetro (QMI8658) ────────────────┤          │                                    │
 hora local ────────────────────────────┤          ├─▶ brillo (CO5300 0x51)             ▼
-Claude Code (capa BLE) ────────────────┘          ├─▶ decisión del permiso      FrameCompositor
+Claude Code (BLE y relay MQTT) ────────┘          ├─▶ decisión del permiso      FrameCompositor
                                                   └─▶ acción (abrir la charla)  (franjas sucias)
                                                                                        │
                                                                      esp_lcd_panel_draw_bitmap ─▶ CO5300
@@ -92,7 +94,7 @@ De mayor a menor: **sistema > permiso > código > gestos de una vez > voz > ambi
 - Se ignoran los toques y las pulsaciones de BOOT que empezaron antes de que el permiso estuviera 600 ms **en pantalla**: `esperando` sin otro gesto encima, con la pantalla prendida y sin un estado de sistema. Un toque que empezó con la pantalla negra (bolsillo, brillo 0) no decide nada aunque siga girando. Si llega un permiso nuevo mientras se ve el `aprobado` o el `denegado` del anterior, ese gesto se corta y la cuenta empieza ahí. Si la PC cambia el comando del mismo permiso, la cuenta vuelve a empezar.
 - A los 30 s sin decisión, el aparato devuelve "sin decisión" y deja el permiso para la compu (cartel "Te esperan en la compu").
 - **Comandos destructivos**: si el comando visible coincide con `rm -rf`, `git push --force`/`-f`, `git reset --hard`, `Remove-Item -Recurse`, `rd /s`, `del /f`, `format`, `mkfs`, `dd if=`, `:(){` o `> /dev/sd` (sin importar mayúsculas), el giro no aprueba: muestra `en_la_compu` y el cartel "En la compu: ...". Rechazar desde el aparato sigue funcionando. El detector es conservador a propósito y también cuenta variantes cercanas: cualquier borrado recursivo con `rm` (`rm -r`, que en PowerShell es `Remove-Item -Recurse`), los alias de `Remove-Item` (`del`, `erase`, `rd`, `rmdir`, `ri`) con `-r`/`-Recurse`, el nombre con módulo (`Microsoft.PowerShell.Management\Remove-Item`), las líneas cortadas con `\`, `` ` `` o `^`, `git push` con `+rama`, `:rama`, `--mirror`, `--delete` o `--force-with-lease`, `format /fs:ntfs d:`, `dd of=/dev/...`, `Clear-Disk`, `Format-Volume` y lo que se esconde entre comillas o en variables (`X="rm -rf /"; $X`).
-- Se revisan la herramienta, el comando y los dos juntos. Si el comando no entra entero en el aparato (más de 511 caracteres) o la PC lo marca como destructivo (`SetPrompt(..., pc_destructive)`), también va a la compu: lo que el aparato no ve completo no lo aprueba.
+- Se revisan la herramienta, el comando y los dos juntos. Si el comando no llega entero al aparato (más de 511 caracteres por BLE) o la PC o la capa que lo trae lo marcan (`SetPrompt(..., pc_destructive)`), también va a la compu: lo que el aparato no recibió completo no lo aprueba. El relay marca además lo que no entra en la línea del cartel (35 caracteres); por BLE, un comando seguro más largo que la línea se ve cortado con ".." y se puede aprobar ([docs/ble.md](../../docs/ble.md#seguridad)).
 - Durante un permiso, el toque corto de BOOT no abre la charla.
 
 ## Por qué se dibuja por franjas y no con LVGL
@@ -129,7 +131,7 @@ Copia las carpetas (las dos placas, cada una en la suya), agrega las placas a `m
 ### A mano
 
 1. Copiar:
-   - `firmware/clawdin/` (director, render, display, drivers, ble, cmake) a `main/clawdin/`
+   - `firmware/clawdin/` (director, render, display, drivers, ble, relay, cmake) a `main/clawdin/` (como el instalador: `cmake/clawdin.cmake` compila las fuentes de `ble/` y `relay/` sin condición)
    - `firmware/face/include` y `firmware/face/src` a `main/clawdin_face/`
    - `firmware/clawdin/boards/clawdin-amoled-1.75/` a `main/boards/clawdin-amoled-1.75/`
    - lo mismo a `main/boards/clawdin-amoled-1.75c/`, y encima los archivos de `firmware/clawdin/boards/clawdin-amoled-1.75c/` (su `config.json`, con `"type": "clawdin-amoled-1.75c"`). Cada placa necesita su carpeta: xiaozhi saca el `BOARD_TYPE` que reporta el aparato del `config.json` de esa carpeta, y el OTA de xiaozhi-server busca las actualizaciones por ese modelo. Con una sola carpeta, las dos placas recibirían el firmware de la otra.
@@ -205,7 +207,7 @@ extern "C" void clawdin_on_approval_decision(const char* prompt_id, const char* 
 
 `ble/buddy_ble.cc` la redefine; sin NimBLE queda la de la placa, que sólo escribe en el log. Todos los métodos son seguros entre tareas (usan el mutex del display). La herramienta del permiso elige el ícono de `esperando`: `Bash`/shell → consola, `Edit`/`Write` → edición, `WebFetch`/`WebSearch` → web.
 
-El relay por MQTT (`relay/`, ver [docs/relay.md](../../docs/relay.md)) usa este mismo camino con prompts `r-<id>`: sus decisiones las toma `clawdin_relay_on_approval_decision` antes de llegar a `clawdin_on_approval_decision`. Los ids `r-...` son del relay: la capa BLE no los tiene que usar. La capa BLE sólo tiene que definir `extern "C" bool clawdin_buddy_ble_connected(void)` (que no bloquee: el relay la llama una vez por segundo): mientras devuelva `true`, el relay no manda heartbeats, suelta su permiso sin tocar el director y la PC no le pasa permisos.
+El relay por MQTT (`relay/`, ver [docs/relay.md](../../docs/relay.md)) usa este mismo camino con prompts `r-<id>`: sus decisiones las toma `clawdin_relay_on_approval_decision` antes de llegar a `clawdin_on_approval_decision`. Los ids `r-...` son del relay: si Claude Desktop mandara uno así, la capa BLE se lo pasa al director con un alias (`~...`). `ble/buddy_ble.cc` define `extern "C" bool clawdin_buddy_ble_connected(void)` a partir de `BuddyLink::desktop_alive()` (el enlace cifrado y una foto de hace menos de 30 s), en un atómico que el relay lee sin bloquear (una vez por segundo, en cada evento de MQTT y antes de cada heartbeat): mientras da `true`, el relay no manda heartbeats, suelta su permiso sin tocar el director y la PC no le pasa permisos.
 
 ## Herramientas MCP nuevas
 
@@ -222,7 +224,7 @@ Se conserva `self.system.reconfigure_wifi`. El brillo sigue usando `self.screen.
 - `boards/clawdin-amoled-1.75/config.h`: `CLAWDIN_DISPLAY_FPS` (30; como mucho un cuadro por tick de FreeRTOS, o sea 100 con la configuración de xiaozhi) `CLAWDIN_IMU_SCREEN_UP_SIGN` (1; si `siesta` salta con la pantalla hacia arriba, poné -1) y `CLAWDIN_BUDDY_BLE` (1; en 0 no prende el BLE con Claude Desktop, ver [docs/ble.md](../../docs/ble.md#configuración)).
 - `display/clawdin_face_display.h`, `ClawdinDisplayConfig`: `orbit_step_ms` (3 minutos; 0 apaga el corrimiento contra marcas).
 - `director/gesture_director.h`, `DirectorConfig`: todos los tiempos y umbrales (guarda de 600 ms, 30 s de espera, radio 9, 180°, 50.000 tokens por nivel, 2 festejos por día, noche 23 a 8, brillo del dock quieto 30 % a los 10 minutos, etc.).
-- Lo que se guarda en NVS (espacio `clawdin`): tokens acumulados, último total informado, tokens de hoy, festejos de hoy, si ya nació y el modo. Se escribe al subir de nivel, al festejar y cada 5 minutos si hay tokens nuevos.
+- Lo que se guarda en NVS (espacio `clawdin`): tokens acumulados, último total informado, tokens de hoy, festejos de hoy, si ya nació y el modo. Se escribe al subir de nivel, al festejar y cada 5 minutos si hay tokens nuevos. La capa BLE usa el espacio `clawdin_ble` (nombre, dueño, aprobados y rechazados; los emparejamientos los guarda NimBLE en el suyo) y el relay `clawdin_relay` (su configuración, con las claves). Una instalación completa por USB borra todo.
 
 ## Pruebas
 
@@ -237,7 +239,7 @@ Desde `D:\clawdin`:
 | Script | Qué verifica | Resultado |
 |---|---|---|
 | `run_host_tests.py` | Con zig c++ (C++17): relay de Claude Code (códec, firma, vectores compartidos con la PC, `RelayCore`, el límite del cartel contra el dibujo real y el adaptador con el director real), director (prioridades, aprobación, guarda de 600 ms desde que el permiso se ve, 30 s, destructivos, comandos largos, BOOT, festejos, niveles, noche, bolsillo, dock y su brillo, pomodoro, horas que llegan desordenadas desde otras tareas, desborde del reloj de 32 bits), detector de comandos destructivos (74 casos positivos y 34 negativos), clasificador de movimiento, compositor contra un rasterizador de referencia, carteles sin memoria dinámica (contador de `operator new`) e iguales a la versión anterior, corrimiento contra marcas, y la integración con el motor de caras real (los 40 gestos por el compositor, el puente, que cada gesto nuevo tenga alternativa y un escenario completo permiso → aprobación → trabajo), y la capa BLE sin radio: JSON (válidos, malformados, anidamiento, enteros, escapes, UTF-8), armado de líneas (pedazos, líneas gigantes, pedazos viejos), la cola de bytes, el cartel de la clave píxel por píxel, el protocolo de Claude Desktop (fotos, ids, decisiones, acks, folder push, hora, 30 s de silencio, bytes al azar) y el permiso de punta a punta con el director (destructivos nunca aprobados). | Pasa todo |
-| `check_esp_sources.py` | Compila (gnu++23, sin excepciones ni RTTI, `-Wall -Wextra`) el display, el driver, la placa y lo portable contra los headers reales de xiaozhi (`display.h`, `settings.h`, `backlight.h`, `axp2101.h`, `mcp_server.h`, `device_state.h`) y stubs de ESP-IDF y de NimBLE (copiados de los headers de ESP-IDF 6.1), con y sin LVGL, el relay (consola por USB-Serial-JTAG o UART y sin esp-mqtt), y la capa BLE y la placa también sin Bluetooth. | Compila sin advertencias |
+| `check_esp_sources.py` | Compila (gnu++23, sin excepciones ni RTTI, `-Wall -Wextra`) el display, el driver, la placa y lo portable contra los headers reales de xiaozhi (`display.h`, `settings.h`, `backlight.h`, `axp2101.h`, `mcp_server.h`, `device_state.h`) y stubs de ESP-IDF y de NimBLE (copiados de los headers de ESP-IDF 6.1), con y sin LVGL, el relay (consola propia por USB-Serial-JTAG, la REPL de ESP-IDF 6.1 y 5.5 si faltan los headers del driver, la UART y sin esp-mqtt), y la capa BLE y la placa también sin Bluetooth. | Compila sin advertencias |
 | `check_install.py` | Corre el instalador dos veces sobre una copia y le pide al `scripts/build.py` de xiaozhi que liste las variantes y resuelva `CONFIG_BOARD_TYPE_*` de las dos variantes de Clawdin, y que confirme que `USE_DEVICE_AEC` las acepta. | Pasa |
 
 Las salidas quedan en `D:\clawdin\build\clawdin-firmware`.
@@ -253,6 +255,7 @@ Nada de esto corrió en el ESP32-S3 ni se compiló con ESP-IDF (no está instala
 - **IMU.** La dirección (se prueban 0x6B y 0x6A), la configuración de registros del QMI8658 escrita de memoria del datasheet, el signo del eje Z y los umbrales del clasificador, que solo se probaron con señales sintéticas.
 - **AXP2101.** Que el bit 5 del registro 0x00 sea "VBUS presente" en esta placa. Las lecturas del PMIC (VBUS cada 250 ms, batería cada 5 s) no reinician el aparato si el bus I2C falla: se saltean y queda el último valor.
 - **NVS** y la capa BLE con Claude Desktop (ver "Probar con la placa" en [docs/ble.md](../../docs/ble.md#probar-con-la-placa)).
+- **El relay por MQTT**: la consola del USB-C, TLS con un broker real, NTP y la memoria con las dos conexiones TLS y el BLE (ver "Probar con la placa" en [docs/relay.md](../../docs/relay.md#probar-con-la-placa)).
 - **Sonidos.** El director expone `SoundsAllowed()` (falso en modo oficina y de noche), pero nada lo consulta todavía: los sonidos propios de xiaozhi (activación, errores, aviso al escuchar) no se silencian desde acá, porque salen de `Application` y no del display. Clawdin no agrega sonidos.
 - **Gestos que el motor todavía no tiene:** `fallo` (se usa `ups`), `en_la_compu` (se usa `no_entendi`) y `subir_nivel_compacto` (se usa `te_vi`).
 - **Carteles.** La fuente solo tiene mayúsculas y ASCII; los acentos se pierden y el resto de los caracteres sale como `?`. Falta ver si el texto de configuración de WiFi se lee bien en la pantalla redonda.

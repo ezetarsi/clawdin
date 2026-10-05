@@ -58,7 +58,7 @@ export function renderConsolePage(support) {
     <div class="console-output" data-region="output" role="log" aria-live="off" aria-label="Salida de la placa" tabindex="0"></div>
     <form class="console-send" data-region="send" autocomplete="off">
       <label class="console-send-field">Mandar a la placa
-        <input type="password" name="line" data-key="send-line" spellcheck="false" autocomplete="off" placeholder="clawdin-relay-config …">
+        <input type="text" name="line" data-key="send-line" spellcheck="false" autocomplete="off" autocapitalize="off" data-1p-ignore data-lpignore="true" data-form-type="other" placeholder="clawdin-relay-config …">
       </label>
       <button type="submit" class="btn" data-key="send">Mandar</button>
     </form>

@@ -95,6 +95,9 @@ elif command == ["build"]:
     if os.environ.get("FAKE_IDF_NO_MQTT"):  # como el #pragma message de relay_esp.cc
         print("relay_esp.cc:40:9: warning: Clawdin relay: mqtt_client.h (esp-mqtt) not found, "
               "the relay is built without MQTT [-W#pragma-messages]")
+    if os.environ.get("FAKE_IDF_NO_USJ_DRIVER"):  # el otro #pragma message de relay_esp.cc
+        print("relay_esp.cc:58:9: warning: Clawdin relay: driver/usb_serial_jtag.h not found, "
+              "the console runs on ESP-IDF's REPL [-W#pragma-messages]")
     version = project_version()
     (build / "xiaozhi.bin").write_bytes(app_image(version))
     (build / "project_description.json").write_text(json.dumps({
@@ -254,3 +257,11 @@ def test_build_in_idf_rejects_a_relay_without_mqtt(built, fake_idf):
     assert proc.returncode == 0
     again = run_build(fake_idf, {"FAKE_IDF_NO_MQTT": "1"})
     assert again.returncode != 0 and "sin esp-mqtt" in again.stderr
+
+
+def test_build_in_idf_rejects_a_relay_console_on_esp_idfs_repl(built, fake_idf):
+    """Sin los headers del driver de USB-Serial-JTAG el relay vuelve a la REPL de ESP-IDF, que corta la línea."""
+    proc, _ = built
+    assert proc.returncode == 0
+    again = run_build(fake_idf, {"FAKE_IDF_NO_USJ_DRIVER": "1"})
+    assert again.returncode != 0 and "driver/usb_serial_jtag.h" in again.stderr

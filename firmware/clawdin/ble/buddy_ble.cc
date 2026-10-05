@@ -108,14 +108,21 @@ constexpr int kNotifyRetries = 50;             // de a un tick: medio segundo co
 constexpr TickType_t kDecisionPostWait = pdMS_TO_TICKS(20);
 constexpr size_t kMaxNotifyPayload = 244;      // MTU 247 - 3
 
-// Cuándo prender NimBLE: xiaozhi arma el AFE, el audio y el WiFi en ese
-// orden, y esp_wifi_start() tiene ESP_ERROR_CHECK. Si el BLE se comiera
-// antes la RAM interna, la placa entraría en un ciclo de reinicios. Se
-// espera a que el aparato llegue a un estado "andando" (o 45 s, para cuando
-// no hay WiFi) y se mira cuánta RAM interna queda. Los umbrales son una
-// estimación (el controlador usa unos 30-40 KB internos): se calibran con la
-// placa (docs/ble.md, "Probar con la placa").
+// Cuándo prender NimBLE: esp_wifi_start() tiene ESP_ERROR_CHECK, y el AFE
+// (palabra de activación y proceso de voz) pide su RAM interna recién la
+// primera vez que xiaozhi pasa a Idle, desde la tarea main
+// (Application::HandleStateChangedEvent -> EnableWakeWordDetection ->
+// InitializeAudioEngine). Si el BLE se comiera antes esa RAM, la placa
+// entraría en un ciclo de reinicios o se quedaría sin palabra de activación.
+// Se espera a que el aparato esté "andando" Y a que el motor de audio exista
+// (IsWakeWordRunning o IsAudioProcessorRunning: los bits se prenden después
+// de crear el AFE); si la placa no tiene palabra de activación, alcanza con
+// kStableRunningMs andando. Tope: 45 s (sin WiFi nunca llega a Idle). Recién
+// ahí se mira cuánta RAM interna queda. Los umbrales son una estimación (el
+// controlador usa unos 30-40 KB internos): se calibran con la placa
+// (docs/ble.md, "Probar con la placa").
 constexpr uint32_t kStartLatestMs = 45 * 1000;
+constexpr uint32_t kStableRunningMs = 10 * 1000;
 constexpr uint32_t kStartRetryMs = 30 * 1000;
 constexpr size_t kMinInternalFreeToStart = 72 * 1024;
 constexpr size_t kMinInternalBlockToStart = 16 * 1024;
@@ -311,23 +318,46 @@ void BuddyBleService::Start(ClawdinFaceDisplay* display) {
     }
 }
 
-// Espera a que xiaozhi termine de arrancar (audio y red) y a que sobre RAM
-// interna, y recién ahí prende el controlador y NimBLE. Mientras tanto
-// atiende la cola (las decisiones dan "not_connected").
+// Espera a que xiaozhi termine de arrancar (red y motor de audio) y a que
+// sobre RAM interna, y recién ahí prende el controlador y NimBLE. Mientras
+// tanto atiende la cola (las decisiones dan "not_connected").
 void BuddyBleService::WaitAndStartStack() {
     const uint32_t since = NowMs();
+    uint32_t running_since = 0;
+    bool was_running = false;
+    const char* why = "se cumplió el tope de espera";
     for (;;) {
-        const DeviceState state = Application::GetInstance().GetDeviceState();
+        Application& app = Application::GetInstance();
+        const DeviceState state = app.GetDeviceState();
         const bool running = state == kDeviceStateIdle || state == kDeviceStateConnecting ||
                              state == kDeviceStateListening || state == kDeviceStateSpeaking ||
                              state == kDeviceStateNotifying;
-        if (running || NowMs() - since >= kStartLatestMs) break;
+        if (running) {
+            if (!was_running) running_since = NowMs();
+            AudioService& audio = app.GetAudioService();
+            if (audio.IsWakeWordRunning() || audio.IsAudioProcessorRunning()) {
+                why = "el motor de audio ya está armado";
+                break;
+            }
+            if (NowMs() - running_since >= kStableRunningMs) {
+                why = "anda hace 10 s (sin palabra de activación)";
+                break;
+            }
+        }
+        was_running = running;
+        if (NowMs() - since >= kStartLatestMs) break;
         WaitEvents(500);
     }
     bool warned = false;
     for (;;) {
         const size_t free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
         const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+        if (!warned) {
+            ESP_LOGI(TAG, "Prender el BLE (%s): RAM interna %u libres (bloque mayor %u), DMA %u (bloque mayor %u)",
+                     why, static_cast<unsigned>(free_internal), static_cast<unsigned>(largest),
+                     static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_DMA)),
+                     static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_DMA)));
+        }
         if (free_internal >= kMinInternalFreeToStart && largest >= kMinInternalBlockToStart) {
             if (StartStack()) return;
             ESP_LOGE(TAG, "No pude prender NimBLE: Clawdin sigue sin Claude Desktop");
