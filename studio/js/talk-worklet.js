@@ -3,6 +3,9 @@
 // AudioContext (16 kHz si el navegador lo deja). No codifica ni manda nada:
 // eso lo hace la página, y sólo mientras apretás el botón.
 //
+// Arranca callado: la página le avisa {capture: true} al apretar y {capture: false}
+// al terminar el turno, así entre turnos no le pasa bloques que va a tirar.
+//
 // Corre en el hilo de audio (AudioWorkletGlobalScope): sin import ni DOM.
 
 const BLOCK = 512;
@@ -12,11 +15,17 @@ class ClawdinCapture extends AudioWorkletProcessor {
     super();
     this.block = new Float32Array(BLOCK);
     this.fill = 0;
+    this.capture = false;
+    this.port.onmessage = (event) => {
+      const on = Boolean(event.data && event.data.capture);
+      if (on && !this.capture) this.fill = 0; // un turno nuevo no arrastra el final del anterior
+      this.capture = on;
+    };
   }
 
   process(inputs) {
     const channel = inputs[0] && inputs[0][0];
-    if (channel && channel.length) {
+    if (this.capture && channel && channel.length) {
       let offset = 0;
       while (offset < channel.length) {
         const take = Math.min(BLOCK - this.fill, channel.length - offset);

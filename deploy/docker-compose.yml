@@ -94,6 +94,13 @@ services:
       STUDIO_TRUSTED_PROXIES: ${STUDIO_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
       # La voz cuando todavía no se eligió ninguna en el Studio (la misma que usa el server de voz).
       CLAWDIN_TTS_PRESET: ${CLAWDIN_TTS_PRESET:-}
+      # Hablar desde el navegador (docs/hablar.md). Vacías: los valores de fábrica, que
+      # entran a xiaozhi por esta red; STUDIO_VOICE_WS_URL=none lo apaga.
+      STUDIO_VOICE_WS_URL: ${STUDIO_VOICE_WS_URL:-}
+      STUDIO_VOICE_OTA_URL: ${STUDIO_VOICE_OTA_URL:-}
+      STUDIO_VOICE_DEVICE_ID: ${STUDIO_VOICE_DEVICE_ID:-}
+      STUDIO_VOICE_MAX_SECONDS: ${STUDIO_VOICE_MAX_SECONDS:-}
+      STUDIO_VOICE_IDLE_SECONDS: ${STUDIO_VOICE_IDLE_SECONDS:-}
     expose:
       - "8080"   # la página, /api y /files
     volumes:

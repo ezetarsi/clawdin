@@ -8,6 +8,7 @@
 }
 .talk-layout > .card { margin: 0; }
 .talk-stage {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -22,7 +23,14 @@
   font-weight: 550;
 }
 .talk-stage [data-region="talk-notice"] { align-self: stretch; text-align: left; }
-.talk-stage [data-region="talk-notice"]:empty { display: none; }
+/* Vacía no ocupa lugar, pero sigue en el árbol de accesibilidad (es una región viva). */
+.talk-stage [data-region="talk-notice"]:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 .talk-stage [data-region="talk-controls"] { align-self: stretch; }
 .talk-start,
 .talk-controls {
@@ -111,6 +119,36 @@
 @media (max-width: 900px) {
   .talk-layout { grid-template-columns: minmax(0, 1fr); }
   .talk-face { max-width: 180px; }
+}
+
+/* Celular: la carita chica al lado del estado y el botón más bajo, así el botón y el
+   principio de la charla entran juntos en la pantalla. El orden del DOM no cambia. */
+@media (max-width: 600px) {
+  .talk-layout { gap: 12px; }
+  .talk-stage {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    grid-template-areas: "face status" "notice notice" "controls controls";
+    align-items: center;
+    gap: 8px 12px;
+    text-align: left;
+  }
+  .talk-face { grid-area: face; max-width: 96px; }
+  .talk-status { grid-area: status; min-height: 0; }
+  .talk-stage [data-region="talk-notice"] { grid-area: notice; }
+  .talk-stage [data-region="talk-controls"] { grid-area: controls; }
+  .talk-controls {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 8px 16px;
+  }
+  .talk-controls .talk-button { flex: 0 0 min(220px, 100%); }
+  .talk-controls .hint { flex: 1 0 100%; text-align: center; }
+  .talk-button { min-height: 96px; padding: 12px; }
+  .talk-meter { width: 64px; }
+  .talk-log { max-height: 55vh; }
 }
 
 @media (prefers-reduced-motion: reduce) {

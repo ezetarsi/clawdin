@@ -90,10 +90,22 @@ class FakeXiaozhi:
 
     ``mode``: "chat" contesta como en una charla; "close_after_hello" cierra (1000)
     después de saludar; "silent" no contesta nada.
+
+    Imita también ``just_woken_up`` de xiaozhi 0.9.7: un ``listen detect`` con texto
+    lo prende, y desde la primera trama que llega después se tira el audio durante
+    ``woken_seconds`` (2 s en el de verdad). Las tramas que sí le llegarían al ASR
+    quedan en ``asr_frames``; las tiradas, en ``deaf_frames``.
     """
 
-    def __init__(self, mode="chat", auth_key=AUTH_KEY, auth_enabled=True, ota_key=None):
+    def __init__(self, mode="chat", auth_key=AUTH_KEY, auth_enabled=True, ota_key=None, woken_seconds=2.0,
+                 ota_delay=0.0):
         self.mode = mode
+        self.woken_seconds = woken_seconds
+        self.ota_delay = ota_delay
+        self.just_woken_up = False
+        self.resume_task = None
+        self.asr_frames = []
+        self.deaf_frames = []
         self.auth_module = real_auth_manager_class()
         self.auth = self.auth_module.AuthManager(secret_key=auth_key)
         # Con otra clave, el OTA firma tokens que el websocket no acepta.
@@ -127,6 +139,8 @@ class FakeXiaozhi:
         return f"http://127.0.0.1:{self.server.port}/xiaozhi/ota/"
 
     async def ota(self, request):
+        if self.ota_delay:
+            await asyncio.sleep(self.ota_delay)
         device_id = request.headers.get("Device-Id")
         client_id = request.headers.get("Client-Id")
         self.ota_requests.append({"device_id": device_id, "client_id": client_id, "body": await request.json()})
@@ -157,9 +171,24 @@ class FakeXiaozhi:
                     await self.on_text(ws, data)
                 elif message.type == aiohttp.WSMsgType.BINARY:
                     self.received.append(bytes(message.data))
+                    self.on_audio(bytes(message.data))
         finally:
             self.closed.set()
         return ws
+
+    def on_audio(self, frame):
+        # receiveAudioHandle.handleAudioMessage: con just_woken_up, la trama se tira y la
+        # primera arranca el temporizador que lo apaga (resume_vad_detection).
+        if self.just_woken_up:
+            self.deaf_frames.append(frame)
+            if self.resume_task is None or self.resume_task.done():
+                self.resume_task = asyncio.ensure_future(self._resume())
+            return
+        self.asr_frames.append(frame)
+
+    async def _resume(self):
+        await asyncio.sleep(self.woken_seconds)
+        self.just_woken_up = False
 
     async def on_text(self, ws, data):
         if self.mode == "silent":
@@ -171,6 +200,8 @@ class FakeXiaozhi:
             if self.mode == "close_after_hello":
                 await ws.close(code=1000)
         elif kind == "listen" and data.get("state") in ("stop", "detect"):
+            if data.get("state") == "detect" and data.get("text"):
+                self.just_woken_up = True  # listenMessageHandler.py: cualquier texto que no sea la palabra de activación
             await ws.send_json({"type": "stt", "text": "hola clawdin", "session_id": "sesion-1"})
             await ws.send_json({"type": "tts", "state": "start", "session_id": "sesion-1"})
             await ws.send_json({"type": "llm", "text": "😊", "emotion": "happy", "session_id": "sesion-1"})
@@ -217,6 +248,14 @@ async def receive_until(ws, predicate, timeout=5.0):
             raise AssertionError(f"se cerró antes de tiempo: {message.type} {ws.close_code}")
         if predicate(got[-1]):
             return got
+
+
+async def until(check, what, timeout=5.0):
+    for _ in range(int(timeout / 0.02)):
+        if check():
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"no pasó: {what}")
 
 
 async def closed_code(ws, timeout=5.0):
@@ -362,7 +401,10 @@ def test_a_whole_turn_goes_through_the_bridge(tmp_path):
                 # Escribir en vez de hablar: listen detect con texto.
                 await ws.send_json({"type": "listen", "state": "detect", "text": "  ¿qué hora es?  "})
                 await receive_until(ws, lambda m: isinstance(m, dict) and m.get("state") == "stop")
-                assert fake.received[-1] == {"type": "listen", "state": "detect", "mode": "manual", "text": "¿qué hora es?"}
+                # Detrás del texto, la trama de silencio que gasta los 2 s sordos de xiaozhi.
+                await until(lambda: fake.deaf_frames == [vb.OPUS_SILENCE], "la trama de silencio")
+                assert fake.received[-2:] == [{"type": "listen", "state": "detect", "mode": "manual",
+                                               "text": "¿qué hora es?"}, vb.OPUS_SILENCE]
                 await ws.send_json({"type": "abort", "reason": "wake_word_detected"})
 
                 # El navegador cierra: el puente cierra xiaozhi y queda libre.
@@ -557,6 +599,232 @@ def test_the_access_log_never_writes_the_query():
     assert records == ['203.0.113.5 "GET /api/voice/ws?…" 101 0 0.250s']
 
 
+# --------------------------------------------------------------------------- escribir y después hablar
+@needs_xiaozhi
+def test_after_writing_a_short_spoken_phrase_still_reaches_the_asr(tmp_path):
+    """El texto escrito prende just_woken_up: la trama de silencio del puente se come los 2 s sordos."""
+
+    async def go():
+        fake = await FakeXiaozhi(woken_seconds=0.3).start()
+        try:
+            async with T.studio_client(voice_config(tmp_path, fake)) as client:
+                ws = await open_voice(client)
+                await ws.send_json({"type": "hello"})
+                await receive_until(ws, lambda m: isinstance(m, dict) and m.get("type") == "hello")
+                await ws.send_json({"type": "listen", "state": "detect", "text": "¿qué hora es?"})
+                await receive_until(ws, lambda m: isinstance(m, dict) and m.get("state") == "stop")
+                await until(lambda: fake.deaf_frames == [vb.OPUS_SILENCE], "la trama de silencio")
+                # La respuesta tarda más que los 2 s de xiaozhi (acá, 0,3 s).
+                await asyncio.sleep(0.5)
+                frames = [bytes([i]) * 90 for i in range(1, 5)]  # una frase cortita: 240 ms
+                await ws.send_json({"type": "listen", "state": "start"})
+                for frame in frames:
+                    await ws.send_bytes(frame)
+                await ws.send_json({"type": "listen", "state": "stop"})
+                await receive_until(ws, lambda m: isinstance(m, dict) and m.get("type") == "stt")
+                assert fake.asr_frames == frames, "la frase entera le llega al ASR"
+                assert fake.deaf_frames == [vb.OPUS_SILENCE]
+                await ws.close()
+        finally:
+            await fake.stop()
+
+    run(go())
+
+
+def _real_xiaozhi_functions():
+    """handleAudioMessage, resume_vad_detection y ListenTextMessageHandler.handle tal cual
+    están en third_party (sacados con ast, sin importar el resto del server)."""
+    calls = {"chat": [], "sleep": []}
+
+    async def start_to_chat(conn, text):
+        calls["chat"].append(text)
+
+    async def noop(*args, **kwargs):
+        return None
+
+    async def fast_sleep(seconds):
+        calls["sleep"].append(seconds)
+        await asyncio.sleep(seconds / 20)  # los 2 s de xiaozhi, 20 veces más rápido
+
+    def remove_punctuation_and_length(text):
+        cleaned = re.sub(r"[^\w]", "", text or "")
+        return len(cleaned), cleaned
+
+    namespace = {
+        "asyncio": types.SimpleNamespace(sleep=fast_sleep, create_task=asyncio.create_task),
+        "time": __import__("time"), "uuid": __import__("uuid"), "TAG": "prueba",
+        "Dict": dict, "Any": object,
+        "InterfaceType": types.SimpleNamespace(STREAM="stream", NON_STREAM="non_stream"),
+        "startToChat": start_to_chat, "enqueue_asr_report": lambda *a, **k: None,
+        "send_stt_message": noop, "send_tts_message": noop, "handleAbortMessage": noop,
+        "no_voice_close_connect": noop, "remove_punctuation_and_length": remove_punctuation_and_length,
+    }
+    audio = XIAOZHI_DIR / "core" / "handle" / "receiveAudioHandle.py"
+    tree = ast.parse(audio.read_text(encoding="utf-8"))
+    wanted = [n for n in tree.body if isinstance(n, ast.AsyncFunctionDef)
+              and n.name in ("handleAudioMessage", "resume_vad_detection")]
+    assert len(wanted) == 2, "cambió receiveAudioHandle.py"
+    listen = XIAOZHI_DIR / "core" / "handle" / "textHandler" / "listenMessageHandler.py"
+    ltree = ast.parse(listen.read_text(encoding="utf-8"))
+    cls = next(n for n in ltree.body if isinstance(n, ast.ClassDef) and n.name == "ListenTextMessageHandler")
+    handle = next(n for n in cls.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "handle")
+    exec(compile(ast.Module(body=wanted, type_ignores=[]), str(audio), "exec"), namespace)
+    exec(compile(ast.Module(body=[handle], type_ignores=[]), str(listen), "exec"), namespace)
+    return namespace, calls
+
+
+def _fake_conn():
+    quiet = types.SimpleNamespace(debug=lambda *a: None, info=lambda *a: None)
+    conn = types.SimpleNamespace(
+        client_listen_mode="manual", client_have_voice=False, client_aec=False, client_is_speaking=False,
+        client_voice_stop=False, last_activity_time=0.0, just_woken_up=False, asr_audio=[],
+        config={"wakeup_words": ["HolaClawdin"], "enable_greeting": False},
+        logger=types.SimpleNamespace(bind=lambda **_: quiet),
+        vad=types.SimpleNamespace(is_vad=lambda conn, pcm: True),
+    )
+
+    async def receive_audio(conn_, pcm, have_voice):
+        conn_.asr_audio.append(pcm)  # asr/base.py en modo manual
+
+    conn.asr = types.SimpleNamespace(interface_type="non_stream", receive_audio=receive_audio)
+    conn.reset_audio_states = lambda: conn.asr_audio.clear()
+    return conn
+
+
+@needs_xiaozhi
+def test_the_real_xiaozhi_handlers_go_deaf_after_text_and_the_silence_frame_fixes_it():
+    """Con el código real de xiaozhi 0.9.7: sin la trama de silencio, el turno siguiente se pierde."""
+    ns, calls = _real_xiaozhi_functions()
+    handle, audio = ns["handle"], ns["handleAudioMessage"]
+    turn = [b"pcm-%d" % i for i in range(25)]  # 1,5 s de frase
+    detect = {"type": "listen", "state": "detect", "mode": "manual", "text": "¿qué hora es?"}
+    start = {"type": "listen", "state": "start", "mode": "manual"}
+
+    async def go():
+        # Sin la trama: aunque el turno llegue mucho después, xiaozhi sigue sordo y tira todo.
+        conn = _fake_conn()
+        await handle(None, conn, dict(detect))
+        assert conn.just_woken_up is True and calls["chat"] == ["¿qué hora es?"]
+        await handle(None, conn, dict(start))
+        for pcm in turn:
+            await audio(conn, pcm)
+        assert conn.asr_audio == [], "lo que pasaba: la frase no le llega al ASR"
+        await conn.vad_resume_task
+
+        # Con la trama de silencio que manda el puente justo después del texto.
+        conn = _fake_conn()
+        await handle(None, conn, dict(detect))
+        await audio(conn, b"silencio")
+        assert conn.asr_audio == []
+        await conn.vad_resume_task  # corre mientras Clawdin contesta
+        assert calls["sleep"] == [2, 2], "los 2 s de xiaozhi"
+        assert conn.just_woken_up is False
+        await handle(None, conn, dict(start))
+        for pcm in turn:
+            await audio(conn, pcm)
+        assert conn.asr_audio == turn
+
+        # La palabra de activación (sin saludo) no lo prende: el silencio va al ASR y
+        # el próximo "listen start" lo limpia.
+        conn = _fake_conn()
+        await handle(None, conn, {**detect, "text": "Hola, Clawdin"})
+        assert conn.just_woken_up is False
+        await audio(conn, b"silencio")
+        await handle(None, conn, dict(start))
+        assert conn.asr_audio == []
+
+    run(go())
+
+
+# --------------------------------------------------------------------------- lo raro del navegador
+def test_odd_text_from_the_browser_is_dropped_not_crashed(monkeypatch):
+    lone = '{"type": "listen", "state": "detect", "text": "hola \\ud83d"}'
+    assert vb.sanitize_browser_text(lone) is None, "medio emoji suelto"
+    assert vb.sanitize_browser_text('{"type": "listen", "state": "detect", "text": "hola \\ud83e\\udd80"}') is not None
+    assert vb.sanitize_browser_text("[" * 2000 + "]" * 2000) is None
+
+    def too_deep(raw):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(vb.json, "loads", too_deep)  # Python 3.10 (la imagen) con un JSON muy anidado
+    assert vb.sanitize_browser_text('{"type": "abort"}') is None
+
+
+@needs_xiaozhi
+def test_odd_messages_close_with_the_right_code_and_few_log_lines(tmp_path, caplog, monkeypatch):
+    caplog.set_level(logging.INFO, logger="clawdin.studio.voice")
+
+    async def go():
+        fake = await FakeXiaozhi().start()
+        try:
+            async with T.studio_client(voice_config(tmp_path, fake)) as client:
+                # Basura y medio emoji: se descartan sin cortar la charla y sin una línea por mensaje.
+                ws = await open_voice(client)
+                await ws.send_json({"type": "hello"})
+                await receive_until(ws, lambda m: isinstance(m, dict) and m.get("type") == "hello")
+                for _ in range(50):
+                    await ws.send_str("no es json")
+                await ws.send_str('{"type": "listen", "state": "detect", "text": "hola \\ud83d"}')
+                await ws.send_json({"type": "listen", "state": "stop"})
+                await receive_until(ws, lambda m: isinstance(m, dict) and m.get("type") == "stt")
+                await ws.close()
+                await asyncio.wait_for(fake.closed.wait(), 5)
+                await until(lambda: "charla cerrada" in caplog.text, "el log de cierre")
+                assert "51 mensajes descartados" in caplog.text
+                assert caplog.text.count("Hablar:") <= 3
+
+                # Un mensaje más grande de lo permitido: aiohttp cierra con 1009 y el log lo dice.
+                fake.closed.clear()
+                caplog.clear()
+                ws = await open_voice(client)
+                await ws.send_str("x" * (vb.MAX_TEXT_BYTES + vb.MAX_AUDIO_BYTES + 1))
+                assert await closed_code(ws) == 1009
+                await asyncio.wait_for(fake.closed.wait(), 5)
+                await until(lambda: "charla cerrada" in caplog.text, "el log de cierre")
+                assert "(bad-message)" in caplog.text
+
+                # Cualquier otra falla con lo del navegador: 4400, y el log sólo dice el tipo.
+                def broken(raw):
+                    raise KeyError("lo que dijo")
+
+                monkeypatch.setattr(vb, "browser_message", broken)
+                fake.closed.clear()
+                caplog.clear()
+                ws = await open_voice(client)
+                await ws.send_str('{"type": "abort"}')
+                assert await closed_code(ws) == vb.CLOSE_BAD_MESSAGE
+                await asyncio.wait_for(fake.closed.wait(), 5)
+                await until(lambda: "charla cerrada" in caplog.text, "el log de cierre")
+                assert "falló el puente (KeyError)" in caplog.text and "lo que dijo" not in caplog.text
+        finally:
+            await fake.stop()
+
+    run(go())
+
+
+@needs_xiaozhi
+def test_a_slow_voice_server_is_given_up_before_the_page_does(tmp_path, monkeypatch):
+    """OTA + websocket en un solo plazo, más corto que lo que la página espera el saludo."""
+    talk = (SERVER_DIR.parent / "studio" / "js" / "talk.js").read_text(encoding="utf-8")
+    hello_ms = int(re.search(r"export const HELLO_TIMEOUT_MS = ([\d_]+);", talk).group(1).replace("_", ""))
+    assert vb.CONNECT_BUDGET + 2 <= hello_ms / 1000
+    monkeypatch.setattr(vb, "CONNECT_BUDGET", 0.3)
+
+    async def go():
+        fake = await FakeXiaozhi(ota_delay=2.0).start()
+        try:
+            async with T.studio_client(voice_config(tmp_path, fake)) as client:
+                ws = await open_voice(client)
+                started = asyncio.get_running_loop().time()
+                assert await closed_code(ws) == vb.CLOSE_UPSTREAM_FAILED
+                assert asyncio.get_running_loop().time() - started < 1.5
+                assert not fake.headers, "no llegó a abrir el websocket de xiaozhi"
+        finally:
+            await fake.stop()
+
+    run(go())
+
+
 # --------------------------------------------------------------------------- el OTA real
 @needs_xiaozhi
 def test_the_real_ota_gives_a_token_the_real_websocket_server_accepts(tmp_path, monkeypatch):
@@ -716,7 +984,8 @@ def test_the_real_talk_page_code_through_the_real_bridge(tmp_path):
     assert [len(f) for f in frames] == report["packets"], "cada trama de Opus, entera y en orden"
     assert all(isinstance(f, bytes) for f in frames) and report["encoded"] >= 10
     assert received[2 + report["encoded"]] == {"type": "listen", "state": "stop", "mode": "manual"}
-    assert received[-1] == {"type": "listen", "state": "detect", "mode": "manual", "text": "¿qué hora es?"}
+    assert received[-2:] == [{"type": "listen", "state": "detect", "mode": "manual", "text": "¿qué hora es?"},
+                             vb.OPUS_SILENCE]
     # Lo que vio la página.
     assert report["decoded"] == ["\x01opus-24k", "\x02opus-24k"]
     assert report["statuses"][:4] == ["connecting", "ready", "listening", "thinking"]
@@ -724,3 +993,24 @@ def test_the_real_talk_page_code_through_the_real_bridge(tmp_path):
     assert report["transcript"] == [["user", "hola clawdin"], ["clawdin", "¡Hola!"],
                                     ["user", "hola clawdin"], ["clawdin", "¡Hola!"]]
     assert report["track_stopped"] is True
+
+
+# --------------------------------------------------------------------------- deploy
+def test_compose_lets_you_configure_or_turn_off_talking():
+    import yaml
+
+    deploy = SERVER_DIR.parent / "deploy"
+    compose = yaml.safe_load((deploy / "docker-compose.yml").read_text(encoding="utf-8"))
+    env = compose["services"]["studio"]["environment"]
+    names = ("STUDIO_VOICE_WS_URL", "STUDIO_VOICE_OTA_URL", "STUDIO_VOICE_DEVICE_ID",
+             "STUDIO_VOICE_MAX_SECONDS", "STUDIO_VOICE_IDLE_SECONDS")
+    for name in names:
+        assert env[name] == f"${{{name}:-}}", name  # vacío = el valor de fábrica
+    # Vacías, como quedan en el contenedor si no las ponés en deploy/.env.
+    config = StudioConfig.from_env({"STUDIO_TOKEN": T.TOKEN, "STUDIO_DATA_DIR": "/tmp/studio",
+                                    **{name: "" for name in names}})
+    assert config.voice_ws_url == DEFAULT_VOICE_WS_URL and config.voice_max_seconds == 600
+    example = (deploy / ".env.example").read_text(encoding="utf-8")
+    assert "# STUDIO_VOICE_WS_URL=none" in example
+    readme = (deploy / "README.md").read_text(encoding="utf-8")
+    assert "STUDIO_VOICE_WS_URL=ws://127.0.0.1:8000/xiaozhi/v1/" in readme, "sin Docker, xiaozhi no se llama así"

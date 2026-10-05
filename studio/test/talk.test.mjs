@@ -11,11 +11,13 @@ import { ApiError } from '../js/api.js';
 import { SECTIONS } from '../js/app.js';
 import { ICONS } from '../js/pixel.js';
 import { ROUTES } from '../js/router.js';
-import { isConnected, renderControls, renderNotice, renderTalkPage, statusText, talkButtonLabel } from '../js/sections/hablar.js';
 import {
-  CLOSE_MESSAGES, closeMessage, createFaceDirector, createPlayback, createTalkSession, EMOTION_GESTURES, emotionGesture,
-  encoderConfig, FRAME_SAMPLES, frameLevel, FrameChunker, MAX_TYPED_TEXT, micErrorMessage, MIN_PRESS_MS, Resampler,
-  STATUS_GESTURES, STOP_DELAY_MS, talkSupport, voiceSocketUrl,
+  isConnected, limitsText, noticeLive, renderControls, renderNotice, renderTalkPage, statusText, talkButtonLabel,
+} from '../js/sections/hablar.js';
+import {
+  ANSWER_TIMEOUT_MS, CLOSE_MESSAGES, closeMessage, createFaceDirector, createPlayback, createTalkSession, EMOTION_GESTURES,
+  emotionGesture, encoderConfig, FRAME_SAMPLES, frameLevel, FrameChunker, HELLO_TIMEOUT_MS, MAX_TYPED_TEXT, micErrorMessage,
+  MIN_PRESS_MS, RELEASE_TAIL_MS, Resampler, STATUS_GESTURES, STOP_DELAY_MS, STT_TIMEOUT_MS, talkSupport, voiceSocketUrl,
 } from '../js/talk.js';
 import { createDevVoice } from '../tools/dev_voice.mjs';
 import {
@@ -58,6 +60,9 @@ async function connected(options) {
   return { ...t, ws };
 }
 
+// Desde que soltás hasta el "listen stop": la cola del micrófono y el respiro para xiaozhi.
+const AFTER_RELEASE_MS = RELEASE_TAIL_MS + STOP_DELAY_MS + 10;
+
 /** Mantener apretado `ms` hablando (un tono) y soltar. */
 async function speak(t, ms) {
   t.session.press();
@@ -68,7 +73,7 @@ async function speak(t, ms) {
     await t.clock.advance(step);
   }
   const done = t.session.release();
-  await t.clock.advance(STOP_DELAY_MS + 10);
+  await t.clock.advance(AFTER_RELEASE_MS);
   await done;
 }
 
@@ -154,7 +159,7 @@ test('cola de reproducción: sin huecos, con colchón al arrancar, y se puede co
 });
 
 test('cierres del puente: cada código tiene su explicación', () => {
-  for (const code of [4000, 4400, 4408, 4409, 4410, 4502, 4503, 1001, 1006]) assert.ok(CLOSE_MESSAGES[code], code);
+  for (const code of [4000, 4400, 4408, 4409, 4410, 4502, 4503, 1001, 1006, 1009]) assert.ok(CLOSE_MESSAGES[code], code);
   assert.match(closeMessage(4502), /servidor de voz.*claves/);
   assert.match(closeMessage(4999), /código 4999/);
   assert.match(micErrorMessage({ name: 'NotAllowedError' }), /candado.*Permitir/);
@@ -243,6 +248,8 @@ test('conectar: permiso del micrófono, worklet, Opus, ticket, WebSocket y salud
   assert.equal(capture.sampleRate, 16000);
   assert.deepEqual(capture.modules, ['js/talk-worklet.js']);
   assert.equal(FakeAudioWorkletNode.last.name, 'clawdin-capture');
+  assert.equal(FakeAudioWorkletNode.last.options.channelCountMode, 'explicit', 'un micrófono estéreo se mezcla a mono');
+  assert.deepEqual(FakeAudioWorkletNode.last.port.posted, [], 'el worklet arranca callado');
   assert.ok(playback, 'un contexto aparte para reproducir');
   assert.deepEqual(FakeAudioEncoder.last.config, encoderConfig());
   assert.deepEqual(FakeAudioDecoder.last.config, { codec: 'opus', sampleRate: 24000, numberOfChannels: 1 });
@@ -270,9 +277,14 @@ test('mantener apretado: listen start, tramas de 60 ms en orden y listen stop al
   worklet.feed(tone(500));
   await t.clock.advance(MIN_PRESS_MS + 200);
   assert.ok(t.state.level > 0, 'el medidor se movió');
+  assert.deepEqual(worklet.port.posted, [{ capture: true }]);
   const releasing = t.session.release();
+  assert.equal(t.state.status, 'listening', 'la cola de la frase todavía entra');
+  assert.equal(track.enabled, true);
+  await t.clock.advance(RELEASE_TAIL_MS);
   assert.equal(t.state.status, 'thinking');
   assert.equal(track.enabled, false);
+  assert.deepEqual(worklet.port.posted, [{ capture: true }, { capture: false }]);
   await t.clock.advance(STOP_DELAY_MS + 10);
   await releasing;
   const encoded = FakeAudioEncoder.last.encoded;
@@ -309,7 +321,7 @@ test('un toque corto deja el micrófono abierto hasta el próximo toque', async 
   t.session.press(); // el segundo toque
   assert.equal(t.state.status, 'listening');
   const done = t.session.release();
-  await t.clock.advance(STOP_DELAY_MS + 10);
+  await t.clock.advance(AFTER_RELEASE_MS);
   await done;
   assert.equal(t.ws.sent.at(-1).state, 'stop');
   assert.equal(t.state.status, 'thinking');
@@ -322,7 +334,7 @@ test('un clic de lector de pantalla abre y cierra el micrófono', async () => {
   assert.equal(t.state.latched, true);
   FakeAudioWorkletNode.last.feed(tone(400));
   const done = t.session.toggle();
-  await t.clock.advance(STOP_DELAY_MS + 10);
+  await t.clock.advance(AFTER_RELEASE_MS);
   await done;
   assert.equal(t.ws.sent.at(-1).state, 'stop');
 });
@@ -332,7 +344,9 @@ test('muy cortito: no se pide respuesta', async () => {
   t.session.press();
   FakeAudioWorkletNode.last.feed(tone(120));
   await t.clock.advance(MIN_PRESS_MS + 50);
-  await t.session.release();
+  const done = t.session.release();
+  await t.clock.advance(RELEASE_TAIL_MS + 10);
+  await done;
   assert.equal(t.state.status, 'ready');
   assert.match(t.state.notice.text, /Muy cortito/);
   assert.ok(!t.ws.summary().includes('listen:stop'));
@@ -343,7 +357,7 @@ test('a los 30 segundos corta solo', async () => {
   t.session.press();
   FakeAudioWorkletNode.last.feed(tone(1000));
   await t.clock.advance(MIN_PRESS_MS + 10);
-  await t.clock.advance(30_000);
+  await t.clock.advance(30_000 + AFTER_RELEASE_MS);
   assert.equal(t.state.status, 'thinking');
   assert.equal(t.ws.sent.at(-1).state, 'stop');
   assert.match(t.state.notice.text, /30 segundos/);
@@ -422,8 +436,10 @@ test('si no llega respuesta, vuelve a "listo" y avisa', async () => {
   const t = await connected();
   await speak(t, 600);
   assert.equal(t.state.status, 'thinking');
-  await t.clock.advance(15_100);
-  assert.equal(t.state.status, 'ready');
+  await t.clock.advance(STT_TIMEOUT_MS - 200);
+  assert.equal(t.state.status, 'thinking');
+  await t.clock.advance(300);
+  assert.equal(t.state.status, 'ready', 'sin stt a los 8 s, no entendió');
   assert.match(t.state.notice.text, /No te entendí/);
   assert.ok(t.events.some(([what]) => what === 'no-answer'));
 });
@@ -432,7 +448,7 @@ test('el server no saluda: se corta con un aviso', async () => {
   const t = setup();
   await t.session.connect();
   FakeWebSocket.last.open();
-  await t.clock.advance(10_100);
+  await t.clock.advance(HELLO_TIMEOUT_MS + 100);
   assert.equal(t.state.status, 'off');
   assert.match(t.state.notice.text, /no contestó el saludo/);
   assert.ok(t.env.mediaDevices.tracks[0].stopped, 'soltó el micrófono');
@@ -525,12 +541,171 @@ test('terminar mientras pide permiso: el micrófono que llega tarde se suelta', 
   assert.equal(FakeWebSocket.instances.length, 0);
 });
 
+// ---------------------------------------------------------------- carreras con el server
+
+test('al soltar, la cola de la frase (lo que sigue llegando del micrófono) entra antes del listen stop', async () => {
+  const t = await connected();
+  const worklet = FakeAudioWorkletNode.last;
+  t.session.press();
+  worklet.feed(tone(480));
+  await t.clock.advance(MIN_PRESS_MS + 100);
+  const done = t.session.release();
+  worklet.feed(tone(180)); // la última sílaba, todavía en camino por el AudioWorklet
+  await t.clock.advance(AFTER_RELEASE_MS);
+  await done;
+  assert.equal(FakeAudioEncoder.last.encoded.length, 11, '660 ms = 11 tramas: la cola no se pierde');
+  const summary = t.ws.summary();
+  assert.equal(summary.at(-1), 'listen:stop');
+  assert.equal(summary.filter((m) => m.startsWith('bin:')).length, 11);
+});
+
+test('el stt del turno anterior con el botón apretado no deja el micrófono abierto', async () => {
+  const t = await connected();
+  await speak(t, 600); // xiaozhi está con el ASR de esta frase
+  const track = t.env.mediaDevices.tracks[0];
+  const worklet = FakeAudioWorkletNode.last;
+  t.session.press(); // otra vez, antes de que conteste
+  assert.deepEqual(t.ws.summary().slice(-2), ['abort', 'listen:start']);
+  // xiaozhi procesa de a uno: primero termina el ASR viejo, después el abort.
+  t.ws.receive({ type: 'stt', text: 'lo de antes' });
+  t.ws.receive({ type: 'tts', state: 'start' });
+  t.ws.receive({ type: 'llm', text: '😊', emotion: 'happy' });
+  t.ws.receive({ type: 'tts', state: 'sentence_start', text: 'respuesta vieja' });
+  t.ws.receiveBinary(new Uint8Array(20));
+  t.ws.receive({ type: 'tts', state: 'stop' }); // el que contesta el abort
+  assert.equal(t.state.status, 'listening', 'sigue escuchando');
+  assert.equal(t.state.emotion, null);
+  assert.equal(track.enabled, true);
+  for (let i = 0; i < 10; i++) {
+    worklet.feed(tone(60));
+    await t.clock.advance(60);
+  }
+  const done = t.session.release();
+  await t.clock.advance(AFTER_RELEASE_MS);
+  await done;
+  assert.equal(t.state.status, 'thinking');
+  assert.equal(track.enabled, false, 'al soltar se apaga la pista');
+  assert.equal(worklet.capturing, false);
+  // Un bloque perdido del worklet después de soltar no sale.
+  const sent = t.ws.sent.length;
+  worklet.port.onmessage({ data: tone(600) });
+  await t.clock.advance(600);
+  assert.equal(t.ws.sent.length, sent);
+  assert.equal(t.ws.summary().filter((m) => m === 'listen:stop').length, 2);
+  assert.equal(FakeAudioContext.instances[1].sources.length, 0, 'la respuesta vieja no suena');
+  assert.deepEqual(t.state.transcript.map((e) => [e.role, e.text]), [['user', 'lo de antes']]);
+  // Y el turno nuevo sigue como siempre.
+  t.ws.receive({ type: 'stt', text: 'lo de ahora' });
+  t.ws.receive({ type: 'tts', state: 'sentence_start', text: 'Te contesto.' });
+  assert.equal(t.state.status, 'speaking');
+});
+
+test('escribir mientras habla: lo viejo no suena y el stop del abort no cierra la pregunta nueva', async () => {
+  const t = await connected();
+  t.session.sendText('hola');
+  t.ws.receive({ type: 'stt', text: 'hola' });
+  t.ws.receive({ type: 'tts', state: 'start' });
+  t.ws.receive({ type: 'tts', state: 'sentence_start', text: '¡Hola! Te cuento algo largo' });
+  t.ws.receiveBinary(new Uint8Array(20));
+  await flush();
+  const playbackCtx = FakeAudioContext.instances[1];
+  assert.equal(playbackCtx.sources.length, 1);
+  assert.equal(t.state.status, 'speaking');
+
+  assert.equal(t.session.sendText('mejor contame un chiste'), true);
+  assert.deepEqual(t.ws.summary().slice(-2), ['abort', 'listen:detect']);
+  assert.ok(playbackCtx.sources[0].stopped);
+  // Lo que ya venía en camino de la respuesta vieja.
+  t.ws.receiveBinary(new Uint8Array(20));
+  t.ws.receive({ type: 'tts', state: 'sentence_start', text: 'que sigue y sigue' });
+  await flush();
+  assert.equal(playbackCtx.sources.length, 1, 'no suena');
+  assert.equal(t.state.status, 'thinking');
+  t.ws.receive({ type: 'tts', state: 'stop' }); // contesta el abort
+  assert.equal(t.state.status, 'thinking', 'sigue esperando la respuesta nueva');
+  assert.equal(t.state.notice, null);
+  // La respuesta nueva.
+  t.ws.receive({ type: 'stt', text: 'mejor contame un chiste' });
+  t.ws.receive({ type: 'tts', state: 'start' });
+  t.ws.receive({ type: 'tts', state: 'sentence_start', text: '¿Qué hace un cangrejo en la compu?' });
+  t.ws.receiveBinary(new Uint8Array(20));
+  await flush();
+  assert.equal(playbackCtx.sources.length, 2);
+  assert.equal(t.state.status, 'speaking');
+  assert.deepEqual(t.state.transcript.map((e) => e.text), ['hola', '¡Hola! Te cuento algo largo', 'mejor contame un chiste',
+    '¿Qué hace un cangrejo en la compu?']);
+});
+
+test('un stop que se cruzó con el abort tampoco cierra la pregunta escrita', async () => {
+  const t = await connected();
+  t.session.sendText('hola');
+  t.ws.receive({ type: 'stt', text: 'hola' });
+  t.ws.receive({ type: 'tts', state: 'sentence_start', text: '¡Hola!' });
+  t.ws.receiveBinary(new Uint8Array(20));
+  await flush();
+  t.session.sendText('¿y qué hora es?');
+  t.ws.receive({ type: 'tts', state: 'stop' }); // la respuesta vieja terminó sola, justo
+  t.ws.receive({ type: 'tts', state: 'stop' }); // y éste contesta el abort
+  assert.equal(t.state.status, 'thinking');
+  await t.clock.advance(ANSWER_TIMEOUT_MS + 100);
+  assert.equal(t.state.status, 'ready', 'sin respuesta, avisa a su tiempo');
+  assert.match(t.state.notice.text, /no contestó/);
+});
+
+test('interrumpir apretando: lo que el decodificador tenía pendiente no suena', async () => {
+  const t = await connected();
+  t.session.sendText('hola');
+  t.ws.receive({ type: 'stt', text: 'hola' });
+  t.ws.receive({ type: 'tts', state: 'sentence_start', text: '¡Hola!' });
+  t.ws.receiveBinary(new Uint8Array(20)); // el AudioDecoder lo saca después (una microtarea)
+  const first = FakeAudioDecoder.last;
+  t.session.press();
+  await flush();
+  assert.equal(FakeAudioContext.instances[1].sources.length, 0);
+  assert.equal(first.state, 'closed', 'se descartó el decodificador');
+  // Después del stop del abort y del turno nuevo, se arma otro.
+  t.ws.receive({ type: 'tts', state: 'stop' });
+  await speak(t, 600);
+  t.ws.receive({ type: 'stt', text: 'otra' });
+  t.ws.receiveBinary(new Uint8Array(20));
+  await flush();
+  assert.notEqual(FakeAudioDecoder.last, first);
+  assert.equal(FakeAudioContext.instances[1].sources.length, 1);
+});
+
+test('si el abort nunca se contesta, al rato se deja de tirar lo que llega', async () => {
+  const t = await connected();
+  t.session.sendText('hola');
+  t.ws.receive({ type: 'stt', text: 'hola' });
+  t.ws.receive({ type: 'tts', state: 'sentence_start', text: '¡Hola!' });
+  t.session.sendText('chau');
+  await t.clock.advance(5_100);
+  t.ws.receive({ type: 'stt', text: 'chau' });
+  t.ws.receive({ type: 'tts', state: 'sentence_start', text: '¡Chau!' });
+  assert.equal(t.state.status, 'speaking');
+});
+
+test('se desenchufa el micrófono: se corta la charla y se explica', async () => {
+  const t = await connected();
+  t.env.mediaDevices.tracks[0].end();
+  assert.equal(t.state.status, 'off');
+  assert.equal(t.state.notice.kind, 'error');
+  assert.match(t.state.notice.text, /Se desconectó el micrófono/);
+  assert.equal(t.ws.closedWith.code, 1000);
+  // Terminar a mano no cuenta como desenchufar (stop() no dispara "ended").
+  const u = await connected();
+  u.session.disconnect();
+  assert.equal(u.state.notice, null);
+});
+
 // ---------------------------------------------------------------- la vista
 
 test('vista: página, estados y botón accesibles', () => {
   const page = String(renderTalkPage());
   assert.match(page, /<h1 tabindex="-1">Hablar<\/h1>/);
   assert.match(page, /role="status" aria-live="polite" data-region="talk-status"/);
+  assert.match(page, /data-region="talk-notice" aria-live="polite" aria-atomic="true"><\/div>/, 'la región del aviso ya está, vacía');
+  assert.match(page, /10 minutos cada una y se corta sola después de 2 minutos sin hablar/);
   assert.match(page, /<ol class="talk-log" role="log" aria-live="polite"/);
   assert.match(page, /<iframe class="face-frame talk-face" src="face\/index.html\?compacto=1&amp;gesto=reposo/);
   assert.match(page, /maxlength="300"/);
@@ -555,8 +730,13 @@ test('vista: página, estados y botón accesibles', () => {
   for (const status of ['off', 'connecting', 'ready', 'listening', 'thinking', 'speaking']) assert.ok(statusText({ status }).length > 10, status);
   assert.equal(talkButtonLabel({ status: 'listening', latched: false }), 'Soltá para terminar');
   assert.equal(talkButtonLabel({ status: 'speaking' }), 'Interrumpir y hablar');
-  assert.match(String(renderNotice({ kind: 'error', text: '<b>x</b>' })), /role="alert"><p>&lt;b&gt;x/);
+  assert.match(String(renderNotice({ kind: 'error', text: '<b>x</b>' })), /notice-error small"><p>&lt;b&gt;x/);
+  assert.doesNotMatch(String(renderNotice({ kind: 'info', text: 'x' })), /role=/, 'la región viva es el contenedor');
+  assert.equal(noticeLive({ kind: 'error' }), 'assertive');
+  assert.equal(noticeLive({ kind: 'info' }), 'polite');
   assert.equal(String(renderNotice(null)), '');
+  assert.match(limitsText({ max_seconds: 300, idle_seconds: 45 }), /5 minutos cada una .* 45 segundos sin hablar/);
+  assert.match(limitsText({ max_seconds: 600, idle_seconds: 60 }), /1 minuto sin hablar/);
 });
 
 test('menú: Hablar con su ícono, entre las secciones de la v1', () => {

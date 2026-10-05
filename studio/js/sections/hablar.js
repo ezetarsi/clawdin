@@ -43,10 +43,31 @@ export function talkButtonLabel(state) {
   return 'Mantené apretado para hablar';
 }
 
+// El aviso va adentro de una región viva que ya está en la página desde el principio
+// (data-region="talk-notice", aria-live): una región que aparece ya con texto no
+// siempre se anuncia. Los errores la ponen en "assertive" (ver noticeLive).
 export function renderNotice(notice) {
   if (!notice) return html``;
   const kind = notice.kind === 'error' ? 'error' : notice.kind === 'warn' ? 'warn' : 'ok';
-  return html`<div class="notice notice-${kind} small" role="${notice.kind === 'error' ? 'alert' : 'status'}"><p>${notice.text}</p></div>`;
+  return html`<div class="notice notice-${kind} small"><p>${notice.text}</p></div>`;
+}
+
+export function noticeLive(notice) {
+  return notice?.kind === 'error' ? 'assertive' : 'polite';
+}
+
+/** "10 minutos", "90 segundos"... */
+function duration(seconds) {
+  const s = Math.round(Number(seconds));
+  if (s >= 60 && s % 60 === 0) return s === 60 ? '1 minuto' : `${s / 60} minutos`;
+  return `${s} segundos`;
+}
+
+/** Los límites de la charla: los de fábrica hasta que el ticket trae los del servidor. */
+export function limitsText(limits) {
+  const max = limits?.max_seconds ?? 600;
+  const idle = limits?.idle_seconds ?? 120;
+  return `una charla a la vez, ${duration(max)} cada una y se corta sola después de ${duration(idle)} sin hablar. Cada vez que hablás, hasta 30 segundos.`;
 }
 
 export function renderControls(state, { problems = [] } = {}) {
@@ -82,7 +103,7 @@ export function renderTalkPage({ problems = [] } = {}) {
       <h2 id="talk-stage-title" class="sr-only">Clawdin</h2>
       ${faceFrame({ gesture: 'reposo', title: 'Cara de Clawdin: reacciona a la charla', className: 'face-frame talk-face' })}
       <p class="talk-status" role="status" aria-live="polite" data-region="talk-status">${statusText({ status: 'off' })}</p>
-      <div data-region="talk-notice"></div>
+      <div data-region="talk-notice" aria-live="polite" aria-atomic="true"></div>
       <div data-region="talk-controls"></div>
     </section>
     <section class="card talk-chat" aria-labelledby="talk-log-title">
@@ -106,14 +127,18 @@ export function renderTalkPage({ problems = [] } = {}) {
     <summary>Qué necesita, límites y qué pasa con lo que decís</summary>
     <ul>
       <li><strong>Necesita</strong> Chrome o Edge, un micrófono y el servidor de voz andando con sus claves: Groq (u OpenAI) para entenderte y Anthropic para contestar.</li>
-      <li><strong>Límites:</strong> una charla a la vez, 10 minutos cada una y se corta sola después de 2 minutos sin hablar. Cada vez que hablás, hasta 30 segundos.</li>
+      <li><strong>Límites:</strong> <span data-region="talk-limits">${limitsText(null)}</span></li>
       <li><strong>Privacidad:</strong> el micrófono queda abierto mientras dura la charla, pero el audio sale de la compu sólo mientras apretás el botón. Pasa por el Studio y el servidor de voz sin guardarse; Groq (u OpenAI) recibe el audio de cada frase, Anthropic el texto de la charla y Microsoft el de cada respuesta. El log del servidor de voz guarda lo que entendió.</li>
       <li>Desde acá Clawdin no maneja el aparato: el volumen, el brillo o el pomodoro son de la placa.</li>
     </ul>
   </details>`;
 }
 
-/** La transcripción en el DOM, entrada por entrada: así el lector de pantalla anuncia sólo lo nuevo. */
+/**
+ * La transcripción en el DOM, entrada por entrada: así el lector de pantalla anuncia
+ * sólo lo nuevo. Cuando una respuesta de Clawdin suma una frase, se agrega sólo esa
+ * frase (un nodo de texto más), sin reemplazar lo que ya se leyó.
+ */
 export function syncLog(list, transcript) {
   const doc = list.ownerDocument;
   const ids = new Set(transcript.map((entry) => String(entry.id)));
@@ -134,7 +159,10 @@ export function syncLog(list, transcript) {
       list.append(li);
     }
     const text = li.querySelector('.talk-text');
-    if (text.textContent !== entry.text) text.textContent = entry.text;
+    const shown = text.textContent;
+    if (shown === entry.text) continue;
+    if (shown && entry.text.startsWith(shown)) text.append(doc.createTextNode(entry.text.slice(shown.length)));
+    else text.textContent = entry.text;
   }
   list.scrollTop = list.scrollHeight;
 }
@@ -159,7 +187,90 @@ export function browserEnv(win) {
 }
 
 // Donde la barra espaciadora es de otro control (escribir, otro botón, un link).
-const INTERACTIVE = 'input, textarea, select, button, a[href], summary, iframe, [contenteditable=""], [contenteditable="true"], [role="button"], [role="link"]';
+export const INTERACTIVE = 'input, textarea, select, button, a[href], summary, iframe, [contenteditable=""], [contenteditable="true"], [role="button"], [role="link"]';
+// Un clic que llega hasta esto después de apretar o soltar es el mismo gesto, no un toque aparte.
+export const CLICK_AFTER_PRESS_MS = 600;
+
+/**
+ * Apretar y soltar: puntero, barra espaciadora (en cualquier lado que no sea otro
+ * control), Enter con el botón enfocado y el clic de un lector de pantalla. No toca
+ * el DOM por su cuenta (recibe los eventos y `doc` para ver si hay un diálogo
+ * abierto), así se prueba en Node con eventos de mentira.
+ */
+export function createPressControls(session, { now, doc }) {
+  let pointerId = null;
+  let heldKey = null;
+  let lastDirect = 0;
+
+  function isTalkKey(event) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return false;
+    const space = event.key === ' ' || event.code === 'Space';
+    const onButton = Boolean(event.target?.closest?.('[data-talk]'));
+    if (onButton) return space || event.key === 'Enter';
+    // La barra espaciadora vale en cualquier lado de la página que no sea otro control.
+    return space && !event.target?.closest?.(INTERACTIVE) && !doc?.querySelector?.('dialog[open]');
+  }
+
+  /** Se perdió el botón (la ventana perdió el foco, la pestaña se ocultó): si estaba apretado, termina. */
+  function letGo() {
+    if (pointerId !== null || heldKey) {
+      pointerId = null;
+      heldKey = null;
+      session.cancelPress();
+    }
+  }
+
+  return {
+    isTalkKey,
+    letGo,
+    pointerDown(event) {
+      const button = event.target?.closest?.('[data-talk]');
+      if (!button || event.button !== 0 || pointerId !== null) return;
+      event.preventDefault(); // en el celular, que no seleccione texto ni abra el menú
+      button.focus?.({ preventScroll: true });
+      try {
+        button.setPointerCapture?.(event.pointerId);
+      } catch {
+        // sin captura: igual llega el pointerup al documento
+      }
+      pointerId = event.pointerId;
+      lastDirect = now();
+      session.press();
+    },
+    pointerUp(event) {
+      if (pointerId === null || event.pointerId !== pointerId) return;
+      pointerId = null;
+      lastDirect = now();
+      session.release();
+    },
+    pointerCancel(event) {
+      if (pointerId === null || event.pointerId !== pointerId) return;
+      pointerId = null;
+      session.cancelPress();
+    },
+    keyDown(event) {
+      if (!isConnected(session.state) || !isTalkKey(event)) return;
+      event.preventDefault();
+      if (event.repeat || heldKey) return;
+      heldKey = event.key;
+      lastDirect = now();
+      session.press();
+    },
+    keyUp(event) {
+      if (!heldKey || event.key !== heldKey) return;
+      event.preventDefault();
+      heldKey = null;
+      lastDirect = now();
+      session.release();
+    },
+    // Un "clic" sin puntero ni teclado (lectores de pantalla en modo exploración): abre o cierra el micrófono.
+    click(event) {
+      if (!event.target?.closest?.('[data-talk]') || event.detail !== 0) return;
+      if (now() - lastDirect < CLICK_AFTER_PRESS_MS) return;
+      session.toggle();
+    },
+  };
+}
 
 export function mount(root, ctx, { env = null } = {}) {
   const doc = root.ownerDocument;
@@ -173,11 +284,14 @@ export function mount(root, ctx, { env = null } = {}) {
   const controlsEl = root.querySelector('[data-region="talk-controls"]');
   const logEl = root.querySelector('[data-region="talk-log"]');
   const emptyEl = root.querySelector('[data-region="talk-empty"]');
+  const limitsEl = root.querySelector('[data-region="talk-limits"]');
   const textInput = root.querySelector('#talk-text');
   const sendButton = root.querySelector('.talk-type [type="submit"]');
   const reducedMotion = Boolean(win.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
   const face = connectFace(root.querySelector('iframe.face-frame'), win);
+  // Con movimiento reducido la carita queda quieta entre gesto y gesto (studio/face/preview.js).
+  if (reducedMotion) face.still();
   const director = createFaceDirector(face, { setTimeout: talkEnv.setTimeout, clearTimeout: talkEnv.clearTimeout, reducedMotion });
   let renderedKey = null; // 'off', 'connecting' o 'on' (con charla)
 
@@ -215,12 +329,14 @@ export function mount(root, ctx, { env = null } = {}) {
         const meter = controlsEl.querySelector('#talk-meter');
         if (meter) meter.value = state.level; // al dejar de escuchar vuelve a cero
         if (what === 'status') director.status(state.status);
+        if (what === 'status' && state.status === 'ready' && state.limits && limitsEl) limitsEl.textContent = limitsText(state.limits);
       } else if (what === 'level') {
         const meter = controlsEl.querySelector('#talk-meter');
         if (meter) meter.value = state.level;
       } else if (what === 'emotion') {
         if (state.emotion) director.emotion(state.emotion);
       } else if (what === 'notice') {
+        noticeEl.setAttribute('aria-live', noticeLive(state.notice));
         patch(noticeEl, renderNotice(state.notice));
       } else if (what === 'transcript') {
         syncLog(logEl, state.transcript);
@@ -233,111 +349,36 @@ export function mount(root, ctx, { env = null } = {}) {
   renderControlsIfNeeded(session.state);
 
   // ---------------------------------------------------------------- apretar y soltar
-  let pointerId = null;
-  let heldKey = null;
-  let lastDirect = 0;
-
-  function onPointerDown(event) {
-    const button = event.target.closest?.('[data-talk]');
-    if (!button || event.button !== 0 || pointerId !== null) return;
-    event.preventDefault(); // en el celular, que no seleccione texto ni abra el menú
-    button.focus({ preventScroll: true });
-    try {
-      button.setPointerCapture?.(event.pointerId);
-    } catch {
-      // sin captura: igual llega el pointerup al documento
-    }
-    pointerId = event.pointerId;
-    lastDirect = talkEnv.now();
-    session.press();
-  }
-
-  function onPointerUp(event) {
-    if (pointerId === null || event.pointerId !== pointerId) return;
-    pointerId = null;
-    lastDirect = talkEnv.now();
-    session.release();
-  }
-
-  function onPointerCancel(event) {
-    if (pointerId === null || event.pointerId !== pointerId) return;
-    pointerId = null;
-    session.cancelPress();
-  }
-
-  function isTalkKey(event) {
-    if (event.ctrlKey || event.metaKey || event.altKey) return false;
-    const space = event.key === ' ' || event.code === 'Space';
-    const onButton = Boolean(event.target?.closest?.('[data-talk]'));
-    if (onButton) return space || event.key === 'Enter';
-    // La barra espaciadora vale en cualquier lado de la página que no sea otro control.
-    return space && !event.target?.closest?.(INTERACTIVE) && !doc.querySelector('dialog[open]');
-  }
-
-  function onKeyDown(event) {
-    if (!isConnected(session.state) || !isTalkKey(event)) return;
-    event.preventDefault();
-    if (event.repeat || heldKey) return;
-    heldKey = event.key;
-    lastDirect = talkEnv.now();
-    session.press();
-  }
-
-  function onKeyUp(event) {
-    if (!heldKey || event.key !== heldKey) return;
-    event.preventDefault();
-    heldKey = null;
-    lastDirect = talkEnv.now();
-    session.release();
-  }
-
-  // Un "clic" sin puntero ni teclado (lectores de pantalla en modo exploración): abre o cierra el micrófono.
-  function onClick(event) {
-    if (!event.target.closest?.('[data-talk]') || event.detail !== 0) return;
-    if (talkEnv.now() - lastDirect < 600) return;
-    session.toggle();
-  }
-
-  function letGo() {
-    if (pointerId !== null || heldKey) {
-      pointerId = null;
-      heldKey = null;
-      session.cancelPress();
-    }
-  }
-
-  function onVisibility() {
-    if (doc.visibilityState === 'hidden') letGo();
-  }
+  const controls = createPressControls(session, { now: talkEnv.now, doc });
+  const onVisibility = () => {
+    if (doc.visibilityState === 'hidden') controls.letGo();
+  };
+  const listeners = [
+    [root, 'pointerdown', controls.pointerDown],
+    [doc, 'pointerup', controls.pointerUp],
+    [doc, 'pointercancel', controls.pointerCancel],
+    [doc, 'keydown', controls.keyDown],
+    [doc, 'keyup', controls.keyUp],
+    [doc, 'visibilitychange', onVisibility],
+    [win, 'blur', controls.letGo],
+  ];
 
   const offs = [
     on(root, 'click', '[data-action="connect"]', () => session.connect()),
     on(root, 'click', '[data-action="hangup"]', () => session.disconnect()),
     on(root, 'click', '[data-action="clear"]', () => session.clearTranscript()),
-    on(root, 'click', '[data-talk]', onClick),
+    on(root, 'click', '[data-talk]', controls.click),
     on(root, 'contextmenu', '[data-talk]', (event) => event.preventDefault()),
     on(root, 'submit', 'form[data-action="type"]', (event) => {
       event.preventDefault();
       if (session.sendText(textInput.value)) textInput.value = '';
     }),
   ];
-  root.addEventListener('pointerdown', onPointerDown);
-  doc.addEventListener('pointerup', onPointerUp);
-  doc.addEventListener('pointercancel', onPointerCancel);
-  doc.addEventListener('keydown', onKeyDown);
-  doc.addEventListener('keyup', onKeyUp);
-  doc.addEventListener('visibilitychange', onVisibility);
-  win.addEventListener('blur', letGo);
+  for (const [target, type, fn] of listeners) target.addEventListener(type, fn);
 
   return () => {
     offs.forEach((off) => off());
-    root.removeEventListener('pointerdown', onPointerDown);
-    doc.removeEventListener('pointerup', onPointerUp);
-    doc.removeEventListener('pointercancel', onPointerCancel);
-    doc.removeEventListener('keydown', onKeyDown);
-    doc.removeEventListener('keyup', onKeyUp);
-    doc.removeEventListener('visibilitychange', onVisibility);
-    win.removeEventListener('blur', letGo);
+    for (const [target, type, fn] of listeners) target.removeEventListener(type, fn);
     session.destroy();
     director.destroy();
     face.destroy();

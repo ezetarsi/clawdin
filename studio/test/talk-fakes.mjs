@@ -217,7 +217,8 @@ export class FakeAudioWorkletNode {
     this.context = context;
     this.name = name;
     this.options = options;
-    this.port = { onmessage: null };
+    // posted: lo que la página le avisa al worklet ({capture: true|false}).
+    this.port = { onmessage: null, posted: [], postMessage(message) { this.posted.push(message); } };
     this.connections = [];
     FakeAudioWorkletNode.instances.push(this);
   }
@@ -234,8 +235,14 @@ export class FakeAudioWorkletNode {
     this.connections = [];
   }
 
+  /** ¿La página le pidió bloques? (el último {capture} que le mandó) */
+  get capturing() {
+    return Boolean(this.port.posted.at(-1)?.capture);
+  }
+
   /** Lo que mandaría talk-worklet.js: bloques de muestras a la frecuencia del contexto. */
   feed(samples, block = 512) {
+    if (!this.capturing) return; // como talk-worklet.js: callado hasta que la página le pide
     for (let i = 0; i < samples.length; i += block) this.port.onmessage?.({ data: Float32Array.from(samples.subarray(i, i + block)) });
   }
 }
@@ -320,7 +327,19 @@ export function fakeMediaDevices({ error = null } = {}) {
     async getUserMedia(constraints) {
       calls.push(constraints);
       if (error) throw error;
-      const track = { kind: 'audio', enabled: true, stopped: false, stop() { this.stopped = true; } };
+      const track = {
+        kind: 'audio',
+        enabled: true,
+        stopped: false,
+        listeners: {},
+        stop() { this.stopped = true; }, // como el de verdad: stop() no dispara "ended"
+        addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
+        /** Se desenchufó el micrófono. */
+        end() {
+          this.stopped = true;
+          for (const fn of this.listeners.ended ?? []) fn({ type: 'ended' });
+        },
+      };
       tracks.push(track);
       return { getAudioTracks: () => [track], getTracks: () => [track] };
     },

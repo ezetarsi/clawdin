@@ -26,12 +26,22 @@ export const MIN_PRESS_MS = 350;
 // Menos de esto (unas 3 tramas) no alcanza para que el server entienda algo.
 export const MIN_TURN_FRAMES = 4;
 export const MAX_TURN_MS = 30_000;
+// Al soltar, el micrófono sigue abierto un ratito: lo que quedaba en camino (el bloque
+// del AudioWorklet a medio llenar, la latencia del grafo y del AEC) es el final de la frase.
+export const RELEASE_TAIL_MS = 200;
 // xiaozhi procesa las tramas en otro hilo: un respiro antes del "listen stop" para que llegue la última.
-export const STOP_DELAY_MS = 150;
-export const HELLO_TIMEOUT_MS = 10_000;
-// Desde que soltás hasta el texto reconocido (stt), y del texto a la respuesta.
+export const STOP_DELAY_MS = 100;
+// Más que lo que el puente tarda en rendirse con xiaozhi (CONNECT_BUDGET de voice_bridge.py,
+// 8 s): así se ve su explicación (4502) y no "no contestó el saludo".
+export const HELLO_TIMEOUT_MS = 12_000;
+// Desde que soltás hasta el texto reconocido (stt): el ASR tarda 1 o 2 s, así que sin
+// stt a los 8 s es que no entendió nada. Escribiendo no hay ASR, pero sí intents y Claude.
+export const STT_TIMEOUT_MS = 8_000;
 export const ANSWER_TIMEOUT_MS = 15_000;
+// Del texto reconocido a la respuesta.
 export const REPLY_TIMEOUT_MS = 40_000;
+// Si después de interrumpir no llega el "tts stop" que contesta el abort, se deja de esperarlo.
+export const DISCARD_TIMEOUT_MS = 5_000;
 export const MAX_TYPED_TEXT = 300;
 export const PLAYBACK_LEAD_S = 0.12;
 export const WORKLET_NAME = 'clawdin-capture';
@@ -41,6 +51,7 @@ export const WORKLET_URL = new URL('./talk-worklet.js', import.meta.url);
 export const CLOSE_MESSAGES = {
   1001: 'El Studio se reinició y cortó la charla. Volvé a empezarla en un ratito.',
   1006: 'Se cortó la conexión con el Studio. ¿Sigue habiendo internet?',
+  1009: 'El navegador mandó un mensaje demasiado grande y se cortó la charla.',
   4000: 'Clawdin cerró la charla. Cuando quieras, empezá otra.',
   4400: 'El navegador mandó algo que el Studio no entiende y se cortó la charla.',
   4408: 'La charla se cerró porque pasó un rato sin que nadie hablara.',
@@ -487,11 +498,19 @@ export function createTalkSession({ api, env, onChange = () => {} }) {
   let turnFrames = 0;
   let pressAt = 0;
   let stopOnRelease = false;
+  let stopping = false; // soltaste y corre la cola del micrófono (RELEASE_TAIL_MS)
   let ttsDone = true;
   let replyOpen = null; // la entrada de Clawdin que se está escribiendo
+  // Después de interrumpir (abort): lo que llegue de la respuesta vieja se tira, hasta el
+  // "tts stop" con el que xiaozhi contesta el abort (abortHandle.py lo manda en el acto).
+  let discarding = false;
+  // ¿Ya llegó el stt (o el "tts start") del turno que mandamos? Un "tts stop" de antes
+  // (uno que se cruzó con el abort) no termina el turno nuevo.
+  let turnHeard = true;
   let helloTimer = null;
   let turnTimer = null;
   let answerTimer = null;
+  let discardTimer = null;
   let closing = false; // cerramos nosotros: no es un error
   let connectRun = 0;
   let connectBusy = false; // un connect() a medias (no se arranca otro hasta que termine)
@@ -504,6 +523,8 @@ export function createTalkSession({ api, env, onChange = () => {} }) {
     if (status !== 'listening') {
       state.latched = false;
       state.level = 0;
+      // Fuera de "listening" nunca sale audio, pase lo que pase con los mensajes del server.
+      if (capturing) setCapture(false);
     }
     if (status !== 'speaking' && status !== 'thinking') state.emotion = null;
     emit('status');
@@ -515,8 +536,15 @@ export function createTalkSession({ api, env, onChange = () => {} }) {
   }
 
   function clearTimers() {
-    for (const timer of [helloTimer, turnTimer, answerTimer]) cancel(timer);
-    helloTimer = turnTimer = answerTimer = null;
+    for (const timer of [helloTimer, turnTimer, answerTimer, discardTimer]) cancel(timer);
+    helloTimer = turnTimer = answerTimer = discardTimer = null;
+  }
+
+  /** Prende o apaga la salida del micrófono: la pista y los bloques del AudioWorklet. */
+  function setCapture(on) {
+    capturing = on;
+    if (track) track.enabled = on;
+    workletNode?.port?.postMessage?.({ capture: on });
   }
 
   function send(message) {
@@ -569,6 +597,9 @@ export function createTalkSession({ api, env, onChange = () => {} }) {
     chunker.reset();
     replyOpen = null;
     ttsDone = true;
+    discarding = false;
+    turnHeard = true;
+    stopping = false;
   }
 
   function fail(text, kind = 'error') {
@@ -582,9 +613,14 @@ export function createTalkSession({ api, env, onChange = () => {} }) {
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       video: false,
     });
-    track = stream.getAudioTracks?.()[0] ?? stream.getTracks?.()[0] ?? null;
+    const current = stream.getAudioTracks?.()[0] ?? stream.getTracks?.()[0] ?? null;
+    track = current;
     // Entre turno y turno la pista va apagada: aunque algo falle, no sale audio sin apretar.
     if (track) track.enabled = false;
+    // Se desenchufó o el sistema lo sacó (stop() no dispara "ended": terminar la charla no entra acá).
+    current?.addEventListener?.('ended', () => {
+      if (track === current) fail('Se desconectó el micrófono. Enchufalo (o elegí otro) y volvé a empezar la charla.');
+    });
   }
 
   // Los AudioContext se crean dentro del clic de "Empezar": creados después de
@@ -601,7 +637,8 @@ export function createTalkSession({ api, env, onChange = () => {} }) {
   async function startCapture() {
     await captureCtx.audioWorklet.addModule(String(env.workletUrl ?? WORKLET_URL));
     sourceNode = captureCtx.createMediaStreamSource(stream);
-    workletNode = new env.AudioWorkletNode(captureCtx, WORKLET_NAME, { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
+    // 'explicit': un micrófono estéreo se mezcla a mono (con 'max', channelCount no hace nada).
+    workletNode = new env.AudioWorkletNode(captureCtx, WORKLET_NAME, { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
     // El nodo tiene que llegar al destino para que el contexto lo procese; con volumen 0 no suena.
     sinkNode = captureCtx.createGain();
     sinkNode.gain.value = 0;
@@ -631,18 +668,45 @@ export function createTalkSession({ api, env, onChange = () => {} }) {
     const dec = new env.AudioDecoder({
       output: (data) => {
         try {
-          if (playback) playback.enqueue(audioDataToFloat32(data), data.sampleRate);
+          // Lo que sale de un decodificador descartado (al interrumpir) ya no suena.
+          if (dec === decoder && playback) playback.enqueue(audioDataToFloat32(data), data.sampleRate);
         } finally {
           data.close();
         }
       },
       // Un paquete roto no corta la charla: se arma otro decodificador para el que sigue.
       error: () => {
-        decoder = null;
+        if (decoder === dec) decoder = null;
       },
     });
     dec.configure(decoderConfig());
     return dec;
+  }
+
+  /** Tira lo que el decodificador tenía pendiente; el próximo audio arma otro. */
+  function dropDecoder() {
+    const old = decoder;
+    decoder = null;
+    try {
+      if (old && old.state !== 'closed') old.close();
+    } catch {
+      // ya cerrado
+    }
+  }
+
+  /** Interrumpe la respuesta en curso: abort, silencio y nada de lo viejo hasta su "tts stop". */
+  function interrupt() {
+    send({ type: 'abort' });
+    playback?.stop();
+    dropDecoder();
+    ttsDone = true;
+    replyOpen = null;
+    discarding = true;
+    cancel(discardTimer);
+    discardTimer = later(() => {
+      discardTimer = null;
+      discarding = false;
+    }, DISCARD_TIMEOUT_MS);
   }
 
   // ------------------------------------------------------------ conexión
@@ -776,13 +840,8 @@ export function createTalkSession({ api, env, onChange = () => {} }) {
 
   function startTalking() {
     if (!['ready', 'thinking', 'speaking'].includes(state.status)) return false;
-    if (state.status === 'speaking' || state.status === 'thinking') {
-      // Interrumpirlo, como al decir la palabra de activación mientras habla.
-      send({ type: 'abort' });
-      playback?.stop();
-      ttsDone = true;
-      replyOpen = null;
-    }
+    // Interrumpirlo, como al decir la palabra de activación mientras habla.
+    if (state.status === 'speaking' || state.status === 'thinking') interrupt();
     cancel(answerTimer);
     answerTimer = null;
     playbackCtx?.resume?.()?.catch?.(() => {});
@@ -790,10 +849,9 @@ export function createTalkSession({ api, env, onChange = () => {} }) {
     chunker.reset();
     resampler?.reset();
     turnFrames = 0;
-    capturing = true;
-    if (track) track.enabled = true;
     setNotice(null);
     setStatus('listening');
+    setCapture(true);
     cancel(turnTimer);
     turnTimer = later(() => {
       if (state.status === 'listening') {
@@ -805,11 +863,16 @@ export function createTalkSession({ api, env, onChange = () => {} }) {
   }
 
   async function stopTalking() {
-    if (state.status !== 'listening') return;
-    capturing = false;
-    if (track) track.enabled = false;
+    if (state.status !== 'listening' || stopping) return;
     cancel(turnTimer);
     turnTimer = null;
+    // La cola de la frase: unos ms más de micrófono antes de cerrar el turno.
+    stopping = true;
+    const run = connectRun;
+    await new Promise((resolve) => later(resolve, RELEASE_TAIL_MS));
+    stopping = false;
+    if (run !== connectRun || state.status !== 'listening') return; // mientras tanto se cortó la charla
+    setCapture(false);
     const last = chunker.flush();
     if (last) encodeFrame(last);
     if (turnFrames < MIN_TURN_FRAMES) {
@@ -818,6 +881,7 @@ export function createTalkSession({ api, env, onChange = () => {} }) {
       setNotice('info', 'Muy cortito. Mantené apretado mientras hablás y soltá al terminar.');
       return;
     }
+    turnHeard = false;
     setStatus('thinking');
     try {
       await encoder?.flush();
@@ -827,7 +891,8 @@ export function createTalkSession({ api, env, onChange = () => {} }) {
     await new Promise((resolve) => later(resolve, STOP_DELAY_MS));
     if (state.status !== 'thinking' || !ws) return;
     send({ type: 'listen', state: 'stop' });
-    waitAnswer(ANSWER_TIMEOUT_MS, 'No te entendí. Probá de nuevo, un poquito más cerca del micrófono.');
+    turnHeard = false; // lo que haya llegado mientras tanto era de antes
+    waitAnswer(STT_TIMEOUT_MS, 'No te entendí. Probá de nuevo, un poquito más cerca del micrófono.');
   }
 
   function waitAnswer(ms, text) {
@@ -857,7 +922,11 @@ export function createTalkSession({ api, env, onChange = () => {} }) {
       stopOnRelease = false;
       return stopTalking();
     }
-    if (state.status !== 'listening' || state.latched) return undefined;
+    if (state.status !== 'listening') {
+      if (capturing) setCapture(false); // no debería pasar (setStatus ya lo apaga), pero el micrófono no queda abierto
+      return undefined;
+    }
+    if (state.latched) return undefined;
     if (now() - pressAt < MIN_PRESS_MS) {
       state.latched = true;
       emit('latched');
@@ -870,6 +939,7 @@ export function createTalkSession({ api, env, onChange = () => {} }) {
   function cancelPress() {
     stopOnRelease = false;
     if (state.status === 'listening') return stopTalking();
+    if (capturing) setCapture(false);
     return undefined;
   }
 
@@ -886,13 +956,10 @@ export function createTalkSession({ api, env, onChange = () => {} }) {
   function sendText(text) {
     const clean = String(text ?? '').trim().slice(0, MAX_TYPED_TEXT);
     if (!clean || !['ready', 'thinking', 'speaking'].includes(state.status)) return false;
-    if (state.status !== 'ready') {
-      send({ type: 'abort' });
-      playback?.stop();
-      ttsDone = true;
-      replyOpen = null;
-    }
+    if (state.status !== 'ready') interrupt();
+    // El puente manda detrás una trama de silencio (los 2 s sordos de xiaozhi, voice_bridge.py).
     send({ type: 'listen', state: 'detect', text: clean });
+    turnHeard = false;
     setNotice(null);
     setStatus('thinking');
     waitAnswer(ANSWER_TIMEOUT_MS, 'Clawdin no contestó. Probá de nuevo en un ratito.');
@@ -924,11 +991,16 @@ export function createTalkSession({ api, env, onChange = () => {} }) {
       case 'stt':
         if (typeof message.text === 'string' && message.text.trim()) {
           addEntry('user', message.text.trim());
+          // Lo que dijiste en el turno anterior puede llegar con el botón apretado (xiaozhi
+          // procesa los mensajes de a uno y el ASR tarda): va a la charla, pero no cambia el estado.
+          if (state.status === 'listening' || discarding) break;
+          turnHeard = true;
           if (state.status !== 'speaking') setStatus('thinking');
           waitAnswer(REPLY_TIMEOUT_MS, 'Clawdin se quedó pensando y no contestó. Probá de nuevo.');
         }
         break;
       case 'llm':
+        if (discarding || state.status === 'listening') break; // la emoción de una respuesta interrumpida
         if (typeof message.emotion === 'string') {
           state.emotion = message.emotion;
           emit('emotion');
@@ -945,27 +1017,43 @@ export function createTalkSession({ api, env, onChange = () => {} }) {
   // xiaozhi manda "tts start" apenas reconoce la frase (antes de que conteste Claude): la
   // cara sigue pensando hasta la primera frase o el primer audio.
   function onTts(message) {
-    if (message.state === 'start') {
-      ttsDone = false;
-      replyOpen = null;
-    } else if (message.state === 'sentence_start' && typeof message.text === 'string') {
-      ttsDone = false;
-      cancel(answerTimer);
-      answerTimer = null;
-      if (state.status === 'thinking') setStatus('speaking');
-      appendReply(message.text);
-    } else if (message.state === 'stop') {
+    if (message.state === 'stop') {
       ttsDone = true;
       replyOpen = null;
+      if (discarding) {
+        // El que contesta nuestro abort: desde acá, lo que llegue es del turno nuevo.
+        discarding = false;
+        cancel(discardTimer);
+        discardTimer = null;
+        return;
+      }
+      if (state.status === 'listening') return;
+      // Un stop viejo (se cruzó con el abort) no termina un turno que xiaozhi todavía no escuchó.
+      if (state.status === 'thinking' && !turnHeard) return;
       cancel(answerTimer);
       answerTimer = null;
       if (state.status === 'thinking') setStatus('ready');
       else maybeFinishSpeaking();
+      return;
+    }
+    if (discarding || state.status === 'listening') return; // de la respuesta interrumpida
+    if (message.state === 'start') {
+      ttsDone = false;
+      replyOpen = null;
+      turnHeard = true;
+    } else if (message.state === 'sentence_start' && typeof message.text === 'string') {
+      ttsDone = false;
+      turnHeard = true;
+      cancel(answerTimer);
+      answerTimer = null;
+      if (state.status === 'thinking') setStatus('speaking');
+      appendReply(message.text);
     }
   }
 
   function onAudio(data) {
-    if (state.status === 'listening') return; // lo que quedaba de una respuesta interrumpida
+    // Lo que quedaba de una respuesta interrumpida.
+    if (discarding || state.status === 'listening') return;
     if (!decoder || decoder.state === 'closed') {
       try {
         decoder = createDecoder();

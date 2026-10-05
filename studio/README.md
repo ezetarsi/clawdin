@@ -42,7 +42,7 @@ studio/
     sections/*.js       una por sección
   face/
     index.html, face.js generados desde design/mockup (no editar a mano)
-    face.css, preview.js modo compacto y puente postMessage con el Studio
+    face.css, preview.js modo compacto, puente postMessage con el Studio y modo quieto (movimiento reducido)
   vendor/
     esptool-js-0.6.1/bundle.js  esptool-js tal cual (SHA-256 fijado; ver vendor/README.md)
   tools/
@@ -163,7 +163,7 @@ node studio/tools/sync_face.mjs
 
 Probado en la PC:
 
-- Hablar, en el panel de Claude con `dev_server.mjs` (puerto 5190): el panel bloquea el micrófono y la página muestra cómo habilitarlo; con un `getUserMedia` reemplazado por un oscilador, el `AudioEncoder` Opus de verdad, el AudioWorklet con la CSP, el WebSocket del mismo origen (`connect-src 'self'`), mantener apretada la barra espaciadora, el toque corto que deja el micrófono abierto, escribir (los espacios del campo no disparan el micrófono), terminar la charla y el ancho de celular. El `AudioDecoder` Opus de Chromium saca 48 kHz aunque el audio venga a 24 kHz. Sin probar: un micrófono de verdad, escuchar la respuesta (el servidor de desarrollo no manda audio) y el server de voz real.
+- Hablar, en el panel de Claude con `dev_server.mjs` (puerto 5190): el panel bloquea el micrófono y la página muestra cómo habilitarlo; con un `getUserMedia` reemplazado por un oscilador, el `AudioEncoder` Opus de verdad, el AudioWorklet con la CSP, el WebSocket del mismo origen (`connect-src 'self'`), mantener apretada la barra espaciadora, el toque corto que deja el micrófono abierto, escribir (los espacios del campo no disparan el micrófono), terminar la charla y el ancho de celular. El `AudioDecoder` Opus de Chromium saca 48 kHz aunque el audio venga a 24 kHz. También decodifica la trama de silencio que el puente le manda a xiaozhi después de un texto escrito (`f8 ff fe`: 20 ms), y el ancho de celular (375 px) deja el botón de hablar entero en la pantalla, con la carita chica al lado del estado. Sin probar: un micrófono de verdad, escuchar la respuesta (el servidor de desarrollo no manda audio) y el server de voz real.
 - Los tests de Node (61).
 - En un navegador Chromium (el panel de Claude), con `dev_server.mjs` y la CSP de arriba: entrada con token malo y bueno, 401 que devuelve a la entrada, salir; las cinco secciones y las tres de "Próximamente"; tema claro; ancho de celular (375 px) sin scroll horizontal; subida de un build sintético por la vista (con XHR y multipart de verdad) con las versiones que no coinciden bloqueadas; marcar el destino del OTA con el diálogo; elegir voz y reproducir y parar una muestra real; la consola con un puerto falso (colores, pausa, hora, reinicio por RTS, desconexión); el instalador con **esptool-js 0.6.1 real cargado desde jsdelivr** contra un puerto que no contesta (falla a los 6 s y ofrece BOOT), y la descarga que falla antes de tocar la placa; ESP Web Tools 10.4.0 cargado desde unpkg. También se corrió el instalador contra el bundle real de esptool-js en Node, con el mismo resultado.
 - La cara (`face/index.html`) sola, en modo compacto y completo, con su puente de mensajes.

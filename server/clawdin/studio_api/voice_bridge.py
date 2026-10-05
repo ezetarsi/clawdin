@@ -29,6 +29,13 @@ texto) y ``abort``, y audio de hasta 8 KB por mensaje. De xiaozhi pasa todo meno
 MCP (el aparato virtual no tiene herramientas) y los textos que no son JSON (el
 "认证失败" de un token rechazado).
 
+Después de un texto escrito (``listen detect``), el puente le manda a xiaozhi una
+trama de Opus de silencio. xiaozhi 0.9.7 prende ``just_woken_up`` con cualquier
+``detect`` que no sea la palabra de activación y tira el audio durante 2 s desde
+la primera trama que llega después (core/handle/receiveAudioHandle.py). Sin esa
+trama, los 2 s caerían en el próximo turno hablado y una frase corta se perdería
+entera; con ella, corren mientras Clawdin contesta lo que escribiste.
+
 Límites: una charla a la vez (otra pestaña recibe 409 al pedir el ticket, o el
 cierre 4409), ``STUDIO_VOICE_MAX_SECONDS`` de duración (10 min) y
 ``STUDIO_VOICE_IDLE_SECONDS`` sin mensajes en ninguna dirección (2 min). Al
@@ -40,6 +47,7 @@ cortar se cierran las dos puntas, con un código que la página explica:
     4410  pasó el tiempo máximo  4502  no se pudo conectar con el server de voz
     4503  se cortó la conexión con el server de voz
     1001  el Studio se está apagando
+    1009  el navegador mandó un mensaje más grande de lo permitido (lo cierra aiohttp)
 
 Del contenido no se loguea nada: ni textos, ni audio, ni el ticket, ni el token.
 """
@@ -64,11 +72,13 @@ from .config import StudioConfig
 from .security import origin_allowed
 
 __all__ = [
+    "OPUS_SILENCE",
     "VOICE_TICKET_PATH",
     "VOICE_WS_PATH",
     "TicketBook",
     "VoiceBridge",
     "VoiceUpstreamError",
+    "browser_message",
     "fetch_device_token",
     "sanitize_browser_text",
 ]
@@ -89,6 +99,12 @@ MAX_TYPED_TEXT = 300
 MAX_UPSTREAM_MESSAGE = 1024 * 1024
 HEARTBEAT_SECONDS = 25.0
 CONNECT_TIMEOUT = 10.0
+# Todo el armado (token del OTA + websocket) en este plazo: la página espera el
+# saludo 12 s (HELLO_TIMEOUT_MS de talk.js), así llega a mostrar el 4502 del puente.
+CONNECT_BUDGET = 8.0
+# Una trama de Opus de silencio (20 ms, CELT; la misma que manda Discord al
+# dejar de hablar). Cualquier decodificador de Opus la acepta a 16 kHz.
+OPUS_SILENCE = b"\xf8\xff\xfe"
 
 # El audio que sale del navegador (lo mismo que manda el aparato, ver docs/arquitectura.md §2).
 BROWSER_AUDIO_PARAMS = {"format": "opus", "sample_rate": 16000, "channels": 1, "frame_duration": 60}
@@ -170,7 +186,7 @@ class TicketBook:
 
 
 # --------------------------------------------------------------------------- mensajes del navegador
-def sanitize_browser_text(raw: str) -> Optional[str]:
+def browser_message(raw: str) -> Optional[Dict[str, Any]]:
     """El mensaje que se le pasa a xiaozhi, o None si no se pasa.
 
     hello se rearma entero (el Studio decide el formato del audio y que no hay MCP);
@@ -180,7 +196,7 @@ def sanitize_browser_text(raw: str) -> Optional[str]:
         return None
     try:
         message = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: un JSON anidado miles de niveles
         return None
     if not isinstance(message, dict):
         return None
@@ -200,12 +216,23 @@ def sanitize_browser_text(raw: str) -> Optional[str]:
             # "[device_call]" al principio es una orden interna de xiaozhi (hacerlo hablar sin LLM).
             if text.lstrip().startswith("[device_call]"):
                 return None
+            # Medio emoji suelto (un \ud83d sin su pareja) no se puede mandar en UTF-8.
+            try:
+                text.encode("utf-8")
+            except UnicodeEncodeError:
+                return None
             out["text"] = text.strip()
     elif kind == "abort":
         out = {"type": "abort"}
     else:
         return None
-    return json.dumps(out, ensure_ascii=False)
+    return out
+
+
+def sanitize_browser_text(raw: str) -> Optional[str]:
+    """``browser_message`` como el texto JSON que va a xiaozhi."""
+    message = browser_message(raw)
+    return None if message is None else json.dumps(message, ensure_ascii=False)
 
 
 def upstream_text_for_browser(raw: str) -> Tuple[bool, bool]:
@@ -253,6 +280,8 @@ class _Session:
         self.last_activity = self.started
         self.audio_in = 0
         self.audio_out = 0
+        self.discarded = 0  # mensajes del navegador que no pasaron (se loguea la cuenta al cerrar)
+        self.close_code = CLOSE_BROWSER_LEFT  # si el handler se cancela es porque se cortó el navegador
 
     def touch(self) -> None:
         self.last_activity = self.clock()
@@ -324,18 +353,19 @@ class VoiceBridge:
         client_id = str(uuid.uuid4())
         timeout = aiohttp.ClientTimeout(total=None, connect=CONNECT_TIMEOUT, sock_connect=CONNECT_TIMEOUT)
         async with aiohttp.ClientSession(timeout=timeout) as http:
-            try:
+
+            async def connect() -> aiohttp.ClientWebSocketResponse:
                 token = ""
                 if config.voice_ota_url:
                     token = await fetch_device_token(http, config.voice_ota_url, config.voice_device_id, client_id)
                 headers = {"Device-Id": config.voice_device_id, "Client-Id": client_id, "Protocol-Version": "1"}
                 if token:
                     headers["Authorization"] = f"Bearer {token}"
-                upstream = await asyncio.wait_for(
-                    http.ws_connect(config.voice_ws_url, headers=headers, heartbeat=None, autoping=True,
-                                    max_msg_size=MAX_UPSTREAM_MESSAGE),
-                    CONNECT_TIMEOUT,
-                )
+                return await http.ws_connect(config.voice_ws_url, headers=headers, heartbeat=None, autoping=True,
+                                             max_msg_size=MAX_UPSTREAM_MESSAGE)
+
+            try:
+                upstream = await asyncio.wait_for(connect(), CONNECT_BUDGET)
             except (VoiceUpstreamError, aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
                 detail = str(exc) if isinstance(exc, VoiceUpstreamError) else type(exc).__name__
                 log.warning("Hablar: no pude conectar con el server de voz (%s)", detail)
@@ -343,14 +373,15 @@ class VoiceBridge:
                 return
 
             log.info("Hablar: charla abierta (aparato virtual %s)", config.voice_device_id)
-            code = CLOSE_BROWSER_LEFT  # si el handler se cancela es porque se cortó el navegador
             try:
-                code = await self._pump(ws, upstream, session)
+                session.close_code = await self._pump(ws, upstream, session)
             finally:
-                # También si aiohttp cancela el handler (el navegador cortó la conexión de golpe).
-                log.info("Hablar: charla cerrada a los %.0f s (%s): %d audios del navegador, %d de Clawdin",
-                         session.clock() - session.started, CLOSE_REASONS.get(code, code), session.audio_in,
-                         session.audio_out)
+                # También si aiohttp cancela el handler (el navegador cortó la conexión de golpe):
+                # queda el código que ya se haya decidido, o CLOSE_BROWSER_LEFT.
+                code = session.close_code
+                log.info("Hablar: charla cerrada a los %.0f s (%s): %d audios del navegador, %d de Clawdin, "
+                         "%d mensajes descartados", session.clock() - session.started,
+                         CLOSE_REASONS.get(code, code), session.audio_in, session.audio_out, session.discarded)
                 with contextlib.suppress(Exception):
                     if not upstream.closed:
                         await upstream.close()
@@ -372,11 +403,19 @@ class VoiceBridge:
                     await upstream.send_bytes(message.data)
                     session.audio_in += 1
                 elif message.type == aiohttp.WSMsgType.TEXT:
-                    text = sanitize_browser_text(message.data)
-                    if text is None:
-                        log.info("Hablar: mensaje del navegador descartado")
+                    forward = browser_message(message.data)
+                    if forward is None:
+                        session.discarded += 1  # sin una línea de log por mensaje: se cuentan
                         continue
-                    await upstream.send_str(text)
+                    await upstream.send_str(json.dumps(forward, ensure_ascii=False))
+                    if forward["type"] == "listen" and forward["state"] == "detect":
+                        # Que los 2 s sordos de xiaozhi corran ahora (ver arriba, "Después de un texto escrito").
+                        await upstream.send_bytes(OPUS_SILENCE)
+                elif message.type == aiohttp.WSMsgType.ERROR:
+                    # Un mensaje más grande que max_msg_size: aiohttp ya cerró con 1009 (y
+                    # puede cancelar el handler enseguida: el código se anota ya).
+                    session.close_code = CLOSE_BAD_MESSAGE
+                    return CLOSE_BAD_MESSAGE
                 else:
                     break
                 session.touch()
@@ -424,12 +463,17 @@ class VoiceBridge:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+        task = next(iter(done))
         try:
-            return next(iter(done)).result()
-        except (ConnectionError, aiohttp.ClientError, RuntimeError) as exc:
+            return task.result()
+        except (ConnectionError, aiohttp.ClientError) as exc:
             # Falló un envío: la punta a la que se le mandaba ya se había ido.
             log.info("Hablar: se cortó una punta (%s)", type(exc).__name__)
             return CLOSE_UPSTREAM_LOST
+        except Exception as exc:  # noqa: BLE001 - cualquier otra cosa cierra las dos puntas con su código
+            # Sólo el tipo: el mensaje de la excepción puede traer lo que mandó el navegador.
+            log.warning("Hablar: falló el puente (%s)", type(exc).__name__)
+            return CLOSE_BAD_MESSAGE if task is tasks[0] else CLOSE_UPSTREAM_LOST
 
 
 def _error(status: int, message: str) -> web.Response:
