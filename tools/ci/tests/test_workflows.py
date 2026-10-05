@@ -225,7 +225,7 @@ def test_run_tests_covers_the_studio_and_the_ci():
     """tools/run_tests.py (lo que corre tests.yml) incluye el Studio y estos mismos tests."""
     module = _run_tests_module()
     suites = {suite.name: suite for suite in module.suites("python", "node")}
-    assert list(suites) == ["server", "mockup", "face", "fw-host", "fw-esp", "fw-install", "studio", "ci"]
+    assert list(suites) == ["server", "mockup", "face", "fw-host", "fw-esp", "fw-install", "studio", "ci", "relay"]
     studio, ci = suites["studio"], suites["ci"]
     assert studio.command[:2] == ["node", "--test"] and "studio/test/*.test.mjs" in studio.command
     assert studio.cwd == REPO and studio.min_node >= (22, 2)

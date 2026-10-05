@@ -57,6 +57,7 @@ El detalle de cada flujo está en [docs/arquitectura.md](docs/arquitectura.md).
 | `.github/workflows/` | `firmware.yml` (compila el firmware y publica las versiones) y `tests.yml` (todos los tests en Linux). |
 | `tools/ci/` | Los scripts de la compilación en GitHub Actions y sus tests. [README](tools/ci/README.md) |
 | `docs/` | [Arquitectura y flujos de datos](docs/arquitectura.md). |
+| `tools/relay/` | El relay de Claude Code por MQTT: hooks, instalador y prueba sin placa. Ver [docs/relay.md](docs/relay.md). |
 | `tools/` | `run_tests.ps1`, `run_tests.sh` y `run_tests.py`: todos los tests de una. |
 | `third_party/` | Clones de referencia, **sólo lectura**: xiaozhi-esp32 (`0d576d3`) y xiaozhi-esp32-server (`v0.9.7`). No están en git; la CI los baja con `tools/ci/fetch_upstream.sh`. |
 | `build/` | Salidas de compilación y logs de tests. Se puede borrar. |
@@ -204,7 +205,7 @@ Lo que falta para cerrar v1:
 
 ## Tests
 
-`tools/run_tests.ps1` (o `.sh`) corre ocho suites y deja los logs en `build/test-logs/`. En GitHub, `.github/workflows/tests.yml` corre las mismas en Linux en cada push a `main` y en cada pull request, y además valida `docker-compose.yml` y el `Caddyfile` con Docker.
+`tools/run_tests.ps1` (o `.sh`) corre nueve suites y deja los logs en `build/test-logs/`. En GitHub, `.github/workflows/tests.yml` corre las mismas en Linux en cada push a `main` y en cada pull request, y además valida `docker-compose.yml` y el `Caddyfile` con Docker.
 
 | Suite | Qué prueba |
 |---|---|
@@ -215,6 +216,7 @@ Lo que falta para cerrar v1:
 | `fw-esp` | Las fuentes para el ESP32 compilan contra los headers reales de xiaozhi (con stubs de ESP-IDF) |
 | `fw-install` | El instalador del firmware en una copia de xiaozhi-esp32 y su `scripts/build.py` |
 | `studio` | La página del Studio en Node: cliente de la API, vistas, consola serie con un puerto falso, instalador con un esptool falso, zip, MD5, imágenes de ESP-IDF |
+| `relay` | `tools/relay/tests`: el hook de Claude Code contra un broker MQTT falso y un Clawdin de mentira, el cliente MQTT, el protocolo firmado y el instalador ([docs/relay.md](docs/relay.md)) |
 | `ci` | `tools/ci/tests`: armado de xiaozhi con Clawdin, compilación con un ESP-IDF de mentira, versión y paquete, de la CI al OTA pasando por el Studio, workflows, y lo que se subiría a git |
 
 Lo que no cubren: nada que necesite ESP-IDF de verdad, la placa, Docker, un VPS, GitHub Actions o claves reales.

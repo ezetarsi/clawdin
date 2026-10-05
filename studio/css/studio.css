@@ -800,6 +800,9 @@ details > summary { cursor: pointer; }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.console-send { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 10px; }
+.console-send-field { display: flex; flex: 1 1 260px; flex-direction: column; gap: 4px; font-weight: 550; font-size: 0.9rem; }
+.console-send-field input { width: 100%; font-family: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace; }
 .console-output:empty::before { content: "Conectá la placa para ver lo que escribe."; color: #8b8a84; }
 .ln { min-height: 1.5em; }
 .ln .ts { display: none; color: #7d7b74; user-select: none; }

@@ -33,6 +33,7 @@
 
 #include "clawdin_face_display.h"
 #include "qmi8658.h"
+#include "relay_esp.h"
 
 #define TAG "ClawdinAmoled175"
 
@@ -327,8 +328,10 @@ private:
         });
 
         display_->SetApprovalCallback([](const clawdin::ApprovalDecision& decision) {
-            clawdin_on_approval_decision(decision.prompt_id,
-                                         clawdin::ApprovalOutcomeName(decision.outcome));
+            const char* outcome = clawdin::ApprovalOutcomeName(decision.outcome);
+            // Relay prompts ("r-...") go back to the PC over MQTT (docs/relay.md).
+            if (clawdin_relay_on_approval_decision(decision.prompt_id, outcome)) return;
+            clawdin_on_approval_decision(decision.prompt_id, outcome);
         });
     }
 
@@ -384,6 +387,7 @@ public:
         InitializePowerSensing();
         InitializeButtons();
         InitializeTools();
+        clawdin::relay::Start(display_);  // Claude Code over MQTT (docs/relay.md)
     }
 
     virtual AudioCodec* GetAudioCodec() override {

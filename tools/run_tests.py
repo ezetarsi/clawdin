@@ -15,6 +15,7 @@ Suites (en este orden):
     fw-install    firmware/clawdin/tests/check_install.py (instalador + build.py de xiaozhi)
     studio        node --test studio/test/*.test.mjs (Clawdin Studio: API, vistas, consola, instalador)
     ci            pytest de tools/ci/tests (overlay, build con ESP-IDF falso, versión y paquete, workflows, repo)
+    relay         pytest de tools/relay/tests (hooks de Claude Code, MQTT contra un broker falso, protocolo)
 
 Necesita el venv del repo (pytest, numpy, pedalboard, anthropic, aiohttp,
 ziglang...) y Node 22.2 o más nuevo. La salida de cada suite queda en
@@ -134,6 +135,14 @@ def suites(python: str, node: str | None) -> list[Suite]:
             REPO,
             r"\d+ (passed|failed).*",
             [REPO / "tools" / "ci" / "tests"],
+        ),
+        Suite(
+            "relay",
+            "Relay MQTT: hooks de Claude Code, cliente MQTT contra un broker falso, protocolo e instalador",
+            [python, "-m", "pytest", "tools/relay/tests", "-q", "-p", "no:cacheprovider"],
+            REPO,
+            r"\d+ (passed|failed).*",
+            [REPO / "tools" / "relay" / "tests"],
         ),
     ]
 
