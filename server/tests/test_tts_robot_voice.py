@@ -53,10 +53,23 @@ def db(value):
 # --- presets -----------------------------------------------------------------
 
 
-def test_default_preset_is_the_chosen_reference():
+def test_default_preset_is_the_chosen_voice():
+    # El usuario eligió F, el tímido (Tomás), como voz por defecto.
     preset = get_preset(None)
-    assert DEFAULT_PRESET_NAME == "wall_e_3"
-    assert preset.name == "wall_e_3"
+    assert DEFAULT_PRESET_NAME == "timido_tomas"
+    assert preset.name == "timido_tomas"
+    assert (preset.voice, preset.rate, preset.tts_pitch) == ("es-AR-TomasNeural", "-10%", "+15Hz")
+    assert preset.pitch_semitones == 7
+    assert (preset.ring_hz, preset.ring_mix) == (50, 0.15)
+    assert (preset.bit_depth, preset.chorus_mix, preset.comb_mix) == (12, 0.20, 0.10)
+    assert (preset.lowpass_hz, preset.warble_mix, preset.highpass_hz) == (6500, 0.25, 280)
+
+
+def test_wall_e_3_reference_is_kept():
+    # La primera elegida sigue disponible, con sus parámetros originales.
+    preset = get_preset("wall_e_3")
+    assert get_preset("referencia").name == "wall_e_3"
+    assert get_preset("0_referencia_wall_e_3").name == "wall_e_3"
     assert (preset.voice, preset.rate, preset.tts_pitch) == ("es-AR-TomasNeural", "+5%", "+0Hz")
     assert preset.pitch_semitones == 7
     assert (preset.ring_hz, preset.ring_mix) == (65, 0.32)
@@ -103,7 +116,7 @@ def test_presets_match_reference_script_table():
         ("g", "chiquitin_tomas"),
         ("H", "pompita_elena"),
         ("i", "juguete_valentina_uy"),
-        ("", "wall_e_3"),
+        ("", "timido_tomas"),
     ],
 )
 def test_presets_are_selectable_by_name_letter_or_file(alias, expected):

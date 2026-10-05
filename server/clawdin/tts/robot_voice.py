@@ -51,7 +51,7 @@ __all__ = [
     "list_presets",
 ]
 
-DEFAULT_PRESET_NAME = "wall_e_3"
+DEFAULT_PRESET_NAME = "timido_tomas"
 LEVEL_MODES = ("rms", "peak", "none")
 
 # Formatos que acepta Edge TTS.
@@ -187,8 +187,8 @@ def _preset(tag, name, label, voice, rate, tts_pitch, pitch, ring_hz, ring_mix,
 
 
 _PRESET_LIST = [
-    # La elegida.
-    _preset("0", "wall_e_3", "Referencia Wall-E 3: la voz elegida",
+    # Referencia Wall-E 3 (la primera que eligió el usuario).
+    _preset("0", "wall_e_3", "Referencia Wall-E 3",
             "es-AR-TomasNeural", "+5%", "+0Hz", 7, 65, 0.32, 10, 0.25, 0.22, 8000, 0),
     # Las mas tiernas de generar_muestras.py (A a F).
     _preset("A", "cangrejito_tomas", "Cangrejito (Tomás)",
@@ -201,7 +201,7 @@ _PRESET_LIST = [
             "es-UY-ValentinaNeural", "+5%", "+15Hz", 5, 70, 0.22, 12, 0.25, 0.15, 8000, 0.3),
     _preset("E", "burbujita_elena", "Burbujita (Elena)",
             "es-AR-ElenaNeural", "+5%", "+25Hz", 6, 90, 0.20, 12, 0.35, 0.12, 8000, 0.35),
-    _preset("F", "timido_tomas", "Tímido (Tomás)",
+    _preset("F", "timido_tomas", "Tímido (Tomás): la voz elegida",
             "es-AR-TomasNeural", "-10%", "+15Hz", 7, 50, 0.15, 12, 0.20, 0.10, 6500, 0.25),
     # Nuevas para explorar algo mas "inocente": menos metal (anillo mas agudo y
     # mas suave), menos bitcrush, un poco de vibrato de juguete y agudos mas
@@ -222,13 +222,13 @@ def _normalize_key(name: str) -> str:
 
 
 def _build_aliases() -> Dict[str, str]:
-    aliases: Dict[str, str] = {"referencia": DEFAULT_PRESET_NAME, "default": DEFAULT_PRESET_NAME}
+    aliases: Dict[str, str] = {"referencia": "wall_e_3", "default": DEFAULT_PRESET_NAME}
     for preset in _PRESET_LIST:
         tag = preset.tag.lower()
         aliases[tag] = preset.name
         aliases[f"{tag}_{preset.name}"] = preset.name
     # Nombre de archivo original de la referencia.
-    aliases["0_referencia_wall_e_3"] = DEFAULT_PRESET_NAME
+    aliases["0_referencia_wall_e_3"] = "wall_e_3"
     return aliases
 
 
@@ -244,7 +244,7 @@ def get_preset(name: Union[str, RobotVoicePreset, None] = None) -> RobotVoicePre
     """Busca un preset por nombre, letra ("A") o nombre de archivo de muestra.
 
     No distingue mayusculas, y acepta guiones o espacios en lugar de "_".
-    ``None`` o "" devuelven el preset por defecto (``wall_e_3``).
+    ``None`` o "" devuelven el preset por defecto (``timido_tomas``).
     """
     if isinstance(name, RobotVoicePreset):
         return name

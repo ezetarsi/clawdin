@@ -18,7 +18,7 @@ Configuracion (bloque ``TTS`` de ``data/.config.yaml``):
 
     ClawdinRobotTTS:
       type: clawdin_robot
-      preset: wall_e_3            # o cangrejito_tomas, "A", "B", ...
+      preset: timido_tomas        # o cangrejito_tomas, "A", "B", ...
       output_dir: tmp/
       # opcionales:
       # preset_overrides: {ring_mix: 0.2, pitch_semitones: 8}
@@ -30,6 +30,10 @@ Configuracion (bloque ``TTS`` de ``data/.config.yaml``):
       # tail_silence_ms: 200
       # cache_size: 64            # 0 lo apaga
       # proxy: http://...
+
+La voz elegida en Clawdin Studio (``voice_preset`` de su settings.json, ver
+``clawdin.studio_api.settings_store``) le gana a ``CLAWDIN_TTS_PRESET`` y a
+``preset``. Se lee en cada frase: cambiarla no necesita reiniciar el server.
 """
 
 from __future__ import annotations
@@ -52,6 +56,7 @@ from clawdin.tts.edge_synth import (
     synthesize_robot,
 )
 from clawdin.tts.robot_voice import DEFAULT_PRESET_NAME, RobotVoicePreset, get_preset
+from clawdin.studio_api.settings_store import read_active_voice_preset
 
 TAG = __name__
 logger = setup_logging()
@@ -123,11 +128,16 @@ class ClawdinRobotTTSProvider(TTSProviderBase):
         if pitch:
             overrides["tts_pitch"] = pitch
         self.preset: RobotVoicePreset = preset.with_overrides(**overrides)
+        self._overrides = overrides
+        self._configured_preset = self.preset
+        self._studio_presets: Dict[str, RobotVoicePreset] = {}
+        self._studio_problem: Optional[str] = None
 
         # Mismos nombres que edge.py, por si alguien los mira.
         self.voice = self.preset.voice
         self.edge_rate = self.preset.rate
         self.edge_pitch = self.preset.tts_pitch
+        self._use_preset(self._current_preset(), announce=False)
 
         self.proxy: Optional[str] = config.get("proxy") or None
         self.trim_silence = _as_bool(config.get("trim_silence"), True)
@@ -145,11 +155,40 @@ class ClawdinRobotTTSProvider(TTSProviderBase):
             f"{self.preset.pitch_semitones:+g} semitonos)"
         )
 
+    def _current_preset(self) -> RobotVoicePreset:
+        """La voz elegida en Clawdin Studio, si hay una válida; si no, la de la config."""
+        name = read_active_voice_preset()
+        if not name:
+            return self._configured_preset
+        preset = self._studio_presets.get(name)
+        if preset is None:
+            try:
+                preset = get_preset(name).with_overrides(**self._overrides)
+            except ValueError as exc:  # UnknownPresetError también es ValueError
+                if self._studio_problem != name:
+                    self._studio_problem = name
+                    logger.bind(tag=TAG).warning(
+                        f"Clawdin Studio pide la voz {name!r}, que no sirve ({exc}); sigo con "
+                        f"{self._configured_preset.name}"
+                    )
+                return self._configured_preset
+            self._studio_presets[name] = preset
+        return preset
+
+    def _use_preset(self, preset: RobotVoicePreset, announce: bool = True) -> None:
+        if preset == self.preset:
+            return
+        self.preset = preset
+        self.voice, self.edge_rate, self.edge_pitch = preset.voice, preset.rate, preset.tts_pitch
+        if announce:
+            logger.bind(tag=TAG).info(f"Voz de Clawdin: ahora {preset.name} (elegida en Clawdin Studio)")
+
     def _cache_key(self, text: str):
         return (text, self.preset, self.trim_silence, self.lead_silence_ms, self.tail_silence_ms)
 
     async def render_wav(self, text: str) -> bytes:
         """WAV de una frase con la voz de Clawdin (usa el cache si puede)."""
+        self._use_preset(self._current_preset())
         if not any(ch.isalnum() for ch in text or ""):
             # Solo puntuacion o vacio: Edge no devuelve audio y el servidor
             # reintentaria 5 veces. Mandamos un silencio cortito.

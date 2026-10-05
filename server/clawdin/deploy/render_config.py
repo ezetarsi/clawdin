@@ -251,7 +251,7 @@ def validate(cfg: dict, env: Mapping[str, str], base: dict | None = None,
 
     name, block = _selected(merged, "TTS")
     if block and block.get("type") == "clawdin_robot":
-        preset = env.get("CLAWDIN_TTS_PRESET") or block.get("preset") or "wall_e_3"
+        preset = env.get("CLAWDIN_TTS_PRESET") or block.get("preset") or "timido_tomas"
         try:
             from clawdin.tts.robot_voice import UnknownPresetError, get_preset
         except ImportError as exc:  # sin numpy/pedalboard no se puede validar el preset

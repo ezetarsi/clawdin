@@ -50,7 +50,7 @@ Y en el servicio del `docker-compose.yml`:
       dockerfile: Dockerfile.clawdin
     environment:
       - PYTHONPATH=/opt/clawdin/server
-      # - CLAWDIN_TTS_PRESET=wall_e_3   # opcional, le gana al config
+      # - CLAWDIN_TTS_PRESET=timido_tomas   # opcional, le gana al config
     volumes:
       - ./data:/opt/xiaozhi-esp32-server/data
       - ./clawdin/server:/opt/clawdin/server:ro
@@ -79,7 +79,7 @@ selected_module:
 TTS:
   ClawdinRobotTTS:
     type: clawdin_robot
-    preset: wall_e_3          # nombre, letra ("A") o nombre del archivo de muestra
+    preset: timido_tomas      # nombre, letra ("A") o nombre del archivo de muestra
     output_dir: tmp/
     # Todo lo que sigue es opcional:
     # voice: es-AR-TomasNeural    # pisa la voz del preset (private_voice también, como en edge.py)
@@ -97,19 +97,19 @@ TTS:
     #   - "Clawdin|Clodin"
 ```
 
-La variable de entorno `CLAWDIN_TTS_PRESET`, si está definida, le gana a `preset`. Los porcentajes `ttsVolume`/`ttsRate`/`ttsPitch` del panel de administración no se usan con este proveedor.
+La variable de entorno `CLAWDIN_TTS_PRESET`, si está definida, le gana a `preset`. Y a las dos les gana la voz elegida en Clawdin Studio (`voice_preset` de `data/studio/settings.json`, ver `server/clawdin/studio_api/README.md`), que el proveedor lee en cada frase: cambiarla no necesita reiniciar el server. Los porcentajes `ttsVolume`/`ttsRate`/`ttsPitch` del panel de administración no se usan con este proveedor.
 
 ## Presets
 
 | Letra | Nombre | Voz de Edge | Idea |
 |---|---|---|---|
-| 0 | `wall_e_3` (default) | es-AR-TomasNeural +5% +0Hz | La referencia elegida |
+| 0 | `wall_e_3` | es-AR-TomasNeural +5% +0Hz | La referencia elegida |
 | A | `cangrejito_tomas` | es-AR-TomasNeural +8% +20Hz | Cangrejito |
 | B | `bebe_robot_tomas` | es-AR-TomasNeural -5% +30Hz | Bebé robot, con vibrato |
 | C | `cangrejito_mateo_uy` | es-UY-MateoNeural +8% +20Hz | Cangrejito uruguayo |
 | D | `tierna_valentina_uy` | es-UY-ValentinaNeural +5% +15Hz | Tierna |
 | E | `burbujita_elena` | es-AR-ElenaNeural +5% +25Hz | Burbujita |
-| F | `timido_tomas` | es-AR-TomasNeural -10% +15Hz | Tímido, más opaco |
+| F | `timido_tomas` (default) | es-AR-TomasNeural -10% +15Hz | Tímido, más opaco |
 | G | `chiquitin_tomas` | es-AR-TomasNeural +0% +35Hz | Nueva: agudito y suave |
 | H | `pompita_elena` | es-AR-ElenaNeural +0% +20Hz | Nueva: dulce, casi sin metal ni bitcrush |
 | I | `juguete_valentina_uy` | es-UY-ValentinaNeural +3% +25Hz | Nueva: juguete a cuerda |

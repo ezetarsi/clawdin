@@ -2,12 +2,30 @@
 #
 #   En deploy/.env:
 #     CLAWDIN_WEBSOCKET_URL=ws://<IP de esta máquina>:8000/xiaozhi/v1/
+#     CLAWDIN_VISION_URL=http://<IP de esta máquina>:8003/mcp/vision/explain   (para que el OTA arme bien la descarga)
 #     CLAWDIN_DOMAIN=localhost
-#   docker compose -f docker-compose.yml -f docker-compose.lan.yml up -d --build xiaozhi
+#     STUDIO_TOKEN=<openssl rand -hex 32>
+#   docker compose -f docker-compose.yml -f docker-compose.lan.yml up -d --build xiaozhi studio
 #
 # En el firmware, la URL de OTA queda http://<IP de esta máquina>:8003/xiaozhi/ota/
+# (en GitHub: la variable CLAWDIN_OTA_URL con esa URL y CLAWDIN_OTA_ALLOW_HTTP=true;
+# sólo vale para compilaciones de main, nunca para un tag). El Studio sólo acepta
+# firmware con esa URL: la saca de CLAWDIN_VISION_URL.
+#
+# El Studio queda en http://<IP de esta máquina>:8080/. Sin HTTPS, el navegador sólo
+# deja usar el USB (Web Serial) si abrís el Studio como http://localhost:8080/ en
+# la misma máquina; desde otra compu de la red, las actualizaciones y la voz andan
+# pero instalar por USB no.
 services:
   xiaozhi:
     ports:
       - "8000:8000"
       - "8003:8003"
+
+  studio:
+    ports:
+      - "8080:8080"
+    environment:
+      # Sin Caddy: los navegadores de la red llegan directo. Si se le creyera a
+      # X-Forwarded-For, cualquiera de la LAN esquivaría el bloqueo por intentos fallidos.
+      STUDIO_TRUSTED_PROXIES: "none"

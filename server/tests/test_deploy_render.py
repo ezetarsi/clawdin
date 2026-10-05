@@ -133,7 +133,7 @@ def test_example_renders_with_the_minimum_env():
     assert cfg["LLM"]["ClawdinClaude"]["api_key"] == "${ANTHROPIC_API_KEY}"
     assert cfg["ASR"]["ClawdinASRGroq"]["api_key"] == "${GROQ_API_KEY}"
     assert cfg["ASR"]["ClawdinASROpenAI"]["api_key"] == "${OPENAI_API_KEY}"
-    assert cfg["TTS"]["ClawdinRobotTTS"]["preset"] == "wall_e_3"
+    assert cfg["TTS"]["ClawdinRobotTTS"]["preset"] == "timido_tomas"
     assert cfg["clawdin_intents"]["weather"]["latitude"] == pytest.approx(-34.6037)
     errors, warnings = rc.validate(cfg, GOOD_ENV, upstream())
     assert errors == []

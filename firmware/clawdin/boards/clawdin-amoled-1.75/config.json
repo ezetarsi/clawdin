@@ -9,14 +9,6 @@
                 "CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75=y",
                 "CONFIG_USE_DEVICE_AEC=y"
             ]
-        },
-        {
-            "name": "clawdin-amoled-1.75c",
-            "sdkconfig_append": [
-                "CONFIG_USE_WECHAT_MESSAGE_STYLE=n",
-                "CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75C=y",
-                "CONFIG_USE_DEVICE_AEC=y"
-            ]
         }
     ]
 }

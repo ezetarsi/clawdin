@@ -1,0 +1,11 @@
+{
+  "name": "clawdin-studio",
+  "private": true,
+  "description": "Clawdin Studio: página estática (sin build) para instalar el firmware, ver la consola, publicar OTA y elegir la voz.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "dev": "node tools/dev_server.mjs",
+    "sync-face": "node tools/sync_face.mjs"
+  }
+}

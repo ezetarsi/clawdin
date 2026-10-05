@@ -6,7 +6,10 @@ What it does (idempotent, safe to run again after updating Clawdin):
   1. firmware/clawdin/{director,render,display,drivers,cmake} -> main/clawdin/
   2. firmware/face/{include,src}                             -> main/clawdin_face/
   3. firmware/clawdin/boards/clawdin-amoled-1.75             -> main/boards/clawdin-amoled-1.75/
-  4. main/CMakeLists.txt: adds the Clawdin branch to the board chain
+     the same files + boards/clawdin-amoled-1.75c/*           -> main/boards/clawdin-amoled-1.75c/
+     (its own config.json, so the C board reports its own BOARD_TYPE and
+     xiaozhi-server's OTA never offers one board's firmware to the other)
+  4. main/CMakeLists.txt: adds the Clawdin branches to the board chain
   5. main/Kconfig.projbuild: adds the two board types and enables device AEC for them
 
 The patched files keep their newline style (CRLF or LF). It refuses to touch a
@@ -30,21 +33,27 @@ MARKER = "CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75"
 CRLF = "\r\n"
 LF = "\n"
 
-# One symbol per branch: scripts/build.py maps each CONFIG_BOARD_TYPE_* to its
-# BOARD_DIR by parsing these lines and rejects "A OR B" conditions.
-CMAKE_BRANCH = """elseif(CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75)
-    set(BOARD_DIR "clawdin-amoled-1.75")
+BOARD = "clawdin-amoled-1.75"
+BOARD_C = "clawdin-amoled-1.75c"
+BOARDS = (BOARD, BOARD_C)
+
+_BRANCH = """elseif({symbol})
+    set(BOARD_DIR "{board}")
     set(BUILTIN_TEXT_FONT font_noto_sans_basic_30_4)
     set(BUILTIN_ICON_FONT font_material_symbols_30_4)
     set(DEFAULT_EMOJI_COLLECTION noto-color-emoji_64)
-    include("${CMAKE_CURRENT_SOURCE_DIR}/clawdin/cmake/clawdin.cmake")
-elseif(CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75C)
-    set(BOARD_DIR "clawdin-amoled-1.75")
-    set(BUILTIN_TEXT_FONT font_noto_sans_basic_30_4)
-    set(BUILTIN_ICON_FONT font_material_symbols_30_4)
-    set(DEFAULT_EMOJI_COLLECTION noto-color-emoji_64)
-    include("${CMAKE_CURRENT_SOURCE_DIR}/clawdin/cmake/clawdin.cmake")
+    include("${{CMAKE_CURRENT_SOURCE_DIR}}/clawdin/cmake/clawdin.cmake")
 """
+
+# One symbol per branch: scripts/build.py maps each CONFIG_BOARD_TYPE_* to its
+# BOARD_DIR by parsing these lines and rejects "A OR B" conditions. Each board
+# has its own BOARD_DIR, so each reports the "type" of its own config.json.
+CMAKE_BRANCH = (_BRANCH.format(symbol="CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75", board=BOARD)
+                + _BRANCH.format(symbol="CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75C", board=BOARD_C))
+# What older versions of this installer wrote (both boards in one BOARD_DIR, so
+# both reported the same BOARD_TYPE); it gets replaced.
+OLD_CMAKE_BRANCH = (_BRANCH.format(symbol="CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75", board=BOARD)
+                    + _BRANCH.format(symbol="CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75C", board=BOARD))
 
 KCONFIG_ENTRIES = """    config BOARD_TYPE_CLAWDIN_AMOLED_1_75
         bool "Clawdin (Waveshare ESP32-S3-Touch-AMOLED-1.75)"
@@ -85,8 +94,13 @@ def write_text(path: str, text: str, newline: str) -> None:
 
 
 def patch_cmake(text: str) -> tuple[str, str]:
-    if MARKER in text:
+    if CMAKE_BRANCH in text:
         return text, "ya estaba"
+    if OLD_CMAKE_BRANCH in text:
+        return text.replace(OLD_CMAKE_BRANCH, CMAKE_BRANCH), "actualizada (cada placa con su carpeta)"
+    if MARKER in text:
+        raise RuntimeError("main/CMakeLists.txt tiene una rama de Clawdin que no reconozco; "
+                           "instalá sobre un checkout limpio de xiaozhi-esp32")
     anchor = "elseif(CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75)"
     idx = text.find(anchor)
     if idx < 0:
@@ -173,8 +187,17 @@ def main() -> int:
         copy_tree(os.path.join(CLAWDIN, sub), os.path.join(main_dir, "clawdin", sub), args.dry_run)
     for sub in ("include", "src"):
         copy_tree(os.path.join(FACE, sub), os.path.join(main_dir, "clawdin_face", sub), args.dry_run)
-    copy_tree(os.path.join(CLAWDIN, "boards", "clawdin-amoled-1.75"),
-              os.path.join(main_dir, "boards", "clawdin-amoled-1.75"), args.dry_run)
+    boards_src = os.path.join(CLAWDIN, "boards")
+    copy_tree(os.path.join(boards_src, BOARD), os.path.join(main_dir, "boards", BOARD), args.dry_run)
+    # La 1.75C: el mismo código (config.h elige sus pines) con su propio config.json.
+    board_c_dst = os.path.join(main_dir, "boards", BOARD_C)
+    copy_tree(os.path.join(boards_src, BOARD), board_c_dst, args.dry_run)
+    for name in sorted(os.listdir(os.path.join(boards_src, BOARD_C))):
+        src = os.path.join(boards_src, BOARD_C, name)
+        if os.path.isfile(src):
+            log(f"  copiar {src} -> {os.path.join(board_c_dst, name)}")
+            if not args.dry_run:
+                shutil.copyfile(src, os.path.join(board_c_dst, name))
 
     cmake_path = os.path.join(main_dir, "CMakeLists.txt")
     cmake, cmake_nl = read_text(cmake_path)

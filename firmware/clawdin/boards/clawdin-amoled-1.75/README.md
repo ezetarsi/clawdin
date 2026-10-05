@@ -5,7 +5,7 @@ Variante de placa de xiaozhi-esp32 para Clawdin. Usa los mismos pines, la misma 
 | Compilación | Placa |
 |---|---|
 | `clawdin-amoled-1.75` | ESP32-S3-Touch-AMOLED-1.75 (con TCA9554) |
-| `clawdin-amoled-1.75c` | ESP32-S3-Touch-AMOLED-1.75C (pines de la variante C) |
+| `clawdin-amoled-1.75c` | ESP32-S3-Touch-AMOLED-1.75C (pines de la variante C). Usa este mismo código; su `config.json` está en [`../clawdin-amoled-1.75c`](../clawdin-amoled-1.75c/README.md) para que reporte su propio `BOARD_TYPE` y el OTA no mezcle las dos placas. |
 
 Cambios respecto de la placa original:
 

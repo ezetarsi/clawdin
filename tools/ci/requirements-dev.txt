@@ -1,0 +1,22 @@
+# Lo que necesitan los tests de la PC (tools/run_tests.py y tools/ci/tests) en
+# Python 3.12. Son las versiones con las que pasan en el venv de desarrollo.
+#
+#   python -m venv .venv
+#   .venv/bin/python -m pip install -r tools/ci/requirements-dev.txt     (Linux, macOS)
+#   .venv\Scripts\python.exe -m pip install -r tools\ci\requirements-dev.txt   (Windows)
+
+# Tests
+pytest==9.1.1
+pytest-asyncio==1.4.0
+
+# Servidor de voz (server/clawdin): Claude, voz de robotito, config
+anthropic==1.11.0
+httpx2==2.13.1          # lo importan los tests directamente (viene con anthropic)
+edge-tts==7.2.8
+aiohttp==3.14.3
+numpy==2.5.3
+pedalboard==0.9.25
+PyYAML==6.0.3
+
+# Compilador de C++ para el motor de caras y el firmware en la PC (zig c++)
+ziglang==0.16.0

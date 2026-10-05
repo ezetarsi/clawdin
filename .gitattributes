@@ -4,3 +4,5 @@ deploy/Dockerfile text eol=lf
 deploy/Caddyfile text eol=lf
 deploy/*.yml text eol=lf
 deploy/.env.example text eol=lf
+# Copias de terceros con el SHA-256 fijado (studio/test/static.test.mjs): byte por byte.
+studio/vendor/**/*.js -text

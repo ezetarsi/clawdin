@@ -1,26 +1,47 @@
-# Servidor de voz de Clawdin en un VPS Linux.
+# Servidor de voz de Clawdin y Clawdin Studio en un VPS Linux.
 #
 #   cd deploy
 #   cp .env.example .env      # y completalo
 #   docker compose up -d --build
-#   docker compose logs -f xiaozhi
+#   docker compose logs -f xiaozhi studio
 #
-# Dos servicios:
+# Tres servicios:
 # - xiaozhi: el server oficial de xiaozhi (0.9.7) con los proveedores de Clawdin.
 #   No publica puertos: sólo lo ve Caddy por la red interna.
-# - caddy: TLS automático con Let's Encrypt (wss:// y https://) y filtro por
-#   Device-Id, así sólo tu Clawdin puede usar tus claves.
+# - studio: Clawdin Studio (python -m clawdin.studio_api), la página para flashear,
+#   publicar actualizaciones por OTA y elegir la voz. Misma imagen que xiaozhi.
+# - caddy: TLS automático con Let's Encrypt (wss:// y https://), filtro por
+#   Device-Id para el aparato y el Studio en el mismo dominio.
+#
+# Lo que comparten xiaozhi y el Studio va en dos volúmenes propios, montados en
+# la misma ruta en los dos contenedores:
+# - studio-data -> data/studio: ajustes (settings.json, la voz elegida), firmware
+#   subido y muestras de voz. El Studio escribe; el TTS de xiaozhi sólo lee la voz.
+# - ota-bin -> data/bin: la versión que se ofrece por OTA
+#   (clawdin-amoled-1.75_<versión>.bin). El Studio escribe; el OTA de xiaozhi la sirve.
+# El Studio no ve el resto de data/ (ahí está data/.config.yaml, con CLAWDIN_AUTH_KEY).
 #
 # Para probar en la red local sin dominio ni TLS, ver docker-compose.lan.yml.
 name: clawdin
 
+# La misma imagen para xiaozhi y el Studio. Los dos servicios la declaran igual
+# para que "up --build" la arme antes de crear cualquier contenedor (la segunda
+# vez sale entera de la caché).
+x-clawdin-build: &clawdin-build
+  context: ..
+  dockerfile: deploy/Dockerfile
+  args:
+    XIAOZHI_IMAGE: ${XIAOZHI_IMAGE:-ghcr.io/xinnan-tech/xiaozhi-esp32-server:server_0.9.7}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   xiaozhi:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile
-      args:
-        XIAOZHI_IMAGE: ${XIAOZHI_IMAGE:-ghcr.io/xinnan-tech/xiaozhi-esp32-server:server_0.9.7}
+    build: *clawdin-build
     image: clawdin-xiaozhi:local
     container_name: clawdin-xiaozhi
     restart: unless-stopped
@@ -29,21 +50,70 @@ services:
       TZ: America/Argentina/Buenos_Aires
     expose:
       - "8000"   # websocket /xiaozhi/v1/
-      - "8003"   # http: OTA /xiaozhi/ota/
+      - "8003"   # http: OTA /xiaozhi/ota/ y su descarga /xiaozhi/ota/download/
     volumes:
-      # data/.config.yaml se vuelve a generar en cada arranque; acá quedan además
-      # los binarios de OTA (data/bin) y lo que el server guarde.
+      # data/.config.yaml se vuelve a generar en cada arranque; acá queda además
+      # lo que el server guarde.
       - xiaozhi-data:/opt/xiaozhi-esp32-server/data
+      # La voz elegida en el Studio (data/studio/settings.json): el TTS la lee en cada frase.
+      - studio-data:/opt/xiaozhi-esp32-server/data/studio:ro
+      # Los binarios del OTA (data/bin): los publica el Studio.
+      - ota-bin:/opt/xiaozhi-esp32-server/data/bin:ro
       # Logs del server (tmp/server.log).
       - xiaozhi-tmp:/opt/xiaozhi-esp32-server/tmp
       # Para usar tu propia plantilla en vez de server/config.example.yaml:
       # - ./config.yaml:/opt/clawdin/config.custom.yaml:ro
       # y en el .env: CLAWDIN_CONFIG_TEMPLATE=/opt/clawdin/config.custom.yaml
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+    logging: *logging
+
+  studio:
+    build: *clawdin-build
+    image: clawdin-xiaozhi:local
+    container_name: clawdin-studio
+    restart: unless-stopped
+    depends_on:
+      - xiaozhi
+    # No usa el entrypoint del server de voz (ese arma la config con las claves).
+    working_dir: /opt/xiaozhi-esp32-server
+    entrypoint: ["python", "-m", "clawdin.studio_api"]
+    command: []
+    # Sólo lo que el Studio necesita: no recibe las claves de Anthropic ni de Groq.
+    environment:
+      TZ: America/Argentina/Buenos_Aires
+      STUDIO_TOKEN: ${STUDIO_TOKEN:?definí STUDIO_TOKEN en deploy/.env (openssl rand -hex 32)}
+      STUDIO_DATA_DIR: /opt/xiaozhi-esp32-server/data/studio
+      STUDIO_ORIGIN: ${STUDIO_ORIGIN:-}
+      # La URL que el OTA le da al aparato y la URL de OTA de este servidor: el Studio
+      # sólo acepta firmware compilado con https://<CLAWDIN_DOMAIN>/xiaozhi/ota/
+      # (o con STUDIO_EXPECTED_OTA_URL, si la definís).
+      CLAWDIN_DOMAIN: ${CLAWDIN_DOMAIN:?definí CLAWDIN_DOMAIN en deploy/.env}
+      CLAWDIN_VISION_URL: ${CLAWDIN_VISION_URL:-}
+      STUDIO_EXPECTED_OTA_URL: ${STUDIO_EXPECTED_OTA_URL:-}
+      # Acá al Studio sólo llega Caddy, por la red de Docker: se le cree su
+      # X-Forwarded-For (la IP real, para el bloqueo por intentos fallidos).
+      STUDIO_TRUSTED_PROXIES: ${STUDIO_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
+      # La voz cuando todavía no se eligió ninguna en el Studio (la misma que usa el server de voz).
+      CLAWDIN_TTS_PRESET: ${CLAWDIN_TTS_PRESET:-}
+    expose:
+      - "8080"   # la página, /api y /files
+    volumes:
+      - studio-data:/opt/xiaozhi-esp32-server/data/studio
+      - ota-bin:/opt/xiaozhi-esp32-server/data/bin
+    # Está en Internet: sin privilegios de más y con el disco de la imagen de sólo lectura.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+    logging: *logging
 
   caddy:
     image: caddy:2
@@ -51,6 +121,7 @@ services:
     restart: unless-stopped
     depends_on:
       - xiaozhi
+      - studio
     ports:
       - "80:80"
       - "443:443"
@@ -63,9 +134,12 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+    logging: *logging
 
 volumes:
   xiaozhi-data:
   xiaozhi-tmp:
+  studio-data:
+  ota-bin:
   caddy-data:
   caddy-config:

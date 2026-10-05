@@ -13,11 +13,13 @@ Suites (en este orden):
     fw-host       firmware/clawdin/tests/run_host_tests.py (director, compositor, integración)
     fw-esp        firmware/clawdin/tests/check_esp_sources.py (compila contra headers de xiaozhi)
     fw-install    firmware/clawdin/tests/check_install.py (instalador + build.py de xiaozhi)
+    studio        node --test studio/test/*.test.mjs (Clawdin Studio: API, vistas, consola, instalador)
+    ci            pytest de tools/ci/tests (overlay, build con ESP-IDF falso, versión y paquete, workflows, repo)
 
 Necesita el venv del repo (pytest, numpy, pedalboard, anthropic, aiohttp,
-ziglang...) y Node. La salida de cada suite queda en build/test-logs/<suite>.log.
-Devuelve 0 sólo si todas las suites pasan; una suite que no se pudo correr (por
-ejemplo, falta Node) cuenta como fallida.
+ziglang...) y Node 22.2 o más nuevo. La salida de cada suite queda en
+build/test-logs/<suite>.log. Devuelve 0 sólo si todas las suites pasan; una suite
+que no se pudo correr (por ejemplo, falta Node) cuenta como fallida.
 """
 
 from __future__ import annotations
@@ -34,6 +36,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 LOG_DIR = REPO / "build" / "test-logs"
+# studio/test usa zlib.crc32, DecompressionStream("deflate-raw") y globs en --test.
+MIN_NODE = (22, 2)
 
 
 @dataclass
@@ -44,6 +48,8 @@ class Suite:
     cwd: Path
     summary: str  # regex de la línea de resumen (la última que coincida)
     needs: list[Path] = field(default_factory=list)  # archivos que tienen que existir
+    min_node: tuple[int, ...] | None = None  # versión mínima de Node, si la suite lo usa
+    summary_keys: tuple[str, ...] = ()  # node --test: arma "52 tests: 52 pass, 0 fail"
 
 
 @dataclass
@@ -107,7 +113,38 @@ def suites(python: str, node: str | None) -> list[Suite]:
             r"^(Instalaci[oó]n validada.*|.*(error|ERROR|fall).*)$",
             [REPO / "firmware" / "clawdin" / "tests" / "check_install.py"],
         ),
+        Suite(
+            "studio",
+            "Clawdin Studio (Node): cliente de la API, vistas, consola serie, instalador, zip, MD5",
+            # El glob lo expande Node (no hay shell); el reporter fijo da el mismo
+            # resumen con o sin terminal.
+            [node_cmd, "--test", "--test-reporter=spec", "studio/test/*.test.mjs"],
+            REPO,
+            r"^\S*\s*(pass|fail) \d+$",
+            [REPO / "studio" / "test"],
+            min_node=MIN_NODE,
+            summary_keys=("tests", "pass", "fail", "skipped"),
+        ),
+        Suite(
+            "ci",
+            "CI del firmware: overlay, build con ESP-IDF falso, versión y paquete, workflows y repo",
+            # Con la carpeta temporal por defecto: los repos de git de prueba
+            # adentro de build/ son mucho más lentos en Windows.
+            [python, "-m", "pytest", "tools/ci/tests", "-q", "-p", "no:cacheprovider"],
+            REPO,
+            r"\d+ (passed|failed).*",
+            [REPO / "tools" / "ci" / "tests"],
+        ),
     ]
+
+
+def node_version(node: str) -> tuple[int, ...] | None:
+    try:
+        proc = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.match(r"v?(\d+)\.(\d+)\.(\d+)", proc.stdout.strip())
+    return tuple(int(part) for part in match.groups()) if match else None
 
 
 def find_python() -> str:
@@ -119,6 +156,16 @@ def find_python() -> str:
 
 
 def summarize(suite: Suite, output: str) -> str:
+    if suite.summary_keys:
+        # node --test (reporter spec) termina con "ℹ tests 52", "ℹ pass 52", "ℹ fail 0"...
+        counts = {}
+        for line in output.splitlines():
+            match = re.match(r"^\S*\s*([a-z]+) (\d+)$", line.strip())
+            if match and match.group(1) in suite.summary_keys:
+                counts[match.group(1)] = int(match.group(2))
+        if "tests" in counts:
+            rest = ", ".join(f"{counts[key]} {key}" for key in suite.summary_keys[1:] if key in counts)
+            return f"{counts['tests']} tests: {rest}"
     pattern = re.compile(suite.summary, flags=re.IGNORECASE)
     found = ""
     for line in output.splitlines():
@@ -138,6 +185,14 @@ def run_suite(suite: Suite, verbose: bool, env: dict) -> Result:
     exe = suite.command[0]
     if shutil.which(exe) is None and not Path(exe).is_file():
         return Result(suite, "no corrió", 0.0, f"no encuentro '{exe}' (¿está instalado?)")
+    if suite.min_node:
+        found = node_version(exe)
+        wanted = ".".join(map(str, suite.min_node))
+        if found is None:
+            return Result(suite, "no corrió", 0.0, f"no pude ver la versión de Node (hace falta {wanted} o más nueva)")
+        if found < suite.min_node:
+            have = ".".join(map(str, found))
+            return Result(suite, "no corrió", 0.0, f"Node {have} es viejo: hace falta {wanted} o más nueva")
 
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     log = LOG_DIR / f"{suite.name}.log"

@@ -1,13 +1,27 @@
-# Contexto de deploy/Dockerfile: sólo hacen falta server/ y deploy/.
+# Contexto de deploy/Dockerfile: hacen falta server/, deploy/, la página del
+# Studio (studio/) y las muestras de voz (design/voz/muestras_preset).
 .git
+.github
 .venv
 third_party
 build
+dist
 firmware
-design
 docs
+tools
+**/node_modules
 **/__pycache__
 **/*.pyc
 deploy/.env
 **/.env
+**/.env.*
+!**/.env.example
 server/tests
+studio/test
+studio/tools
+
+# De design/ sólo las muestras de voz ya grabadas.
+design/*
+!design/voz
+design/voz/*
+!design/voz/muestras_preset

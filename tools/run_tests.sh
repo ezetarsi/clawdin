@@ -1,5 +1,5 @@
 #!/bin/sh
-# Corre todos los tests de Clawdin (Python, mockup, motor de caras y firmware en la PC).
+# Corre todos los tests de Clawdin (Python, mockup, motor de caras, firmware en la PC, Clawdin Studio y la CI).
 #
 #   tools/run_tests.sh
 #   tools/run_tests.sh --only server,face

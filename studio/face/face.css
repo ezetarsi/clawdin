@@ -1,0 +1,50 @@
+/* Página de la cara de Clawdin dentro del Studio (el mockup de design/mockup).
+   Oscura por defecto, como el Studio. Con ?compacto queda sólo la pantalla
+   y el nombre del gesto, para ponerla adentro de un iframe. */
+:root {
+  color-scheme: dark;
+  --page: #141413;
+  --surface-1: #1c1b1a;
+  --text-primary: #f0eee6;
+  --text-secondary: #c2c0b6;
+  --text-muted: #9c9a92;
+  --bg-accent: #d97757;
+  --text-accent: #141413;
+  --border-accent: #f2a08a;
+  --btn-bg: #262624;
+  --btn-border: #3a3936;
+  --btn-hover: #30302e;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --page: #faf9f5;
+  --surface-1: #f0eee6;
+  --text-primary: #141413;
+  --text-secondary: #3d3d3a;
+  --text-muted: #5e5d59;
+  --border-accent: #b8452a;
+  --btn-bg: #ffffff;
+  --btn-border: #d1cfc5;
+  --btn-hover: #f5f4ee;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--page); color: var(--text-primary); }
+body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; padding: 16px; overflow-x: hidden; }
+main { max-width: 720px; margin: 0 auto; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+button { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--btn-border); background: var(--btn-bg); color: var(--text-primary); cursor: pointer; min-height: 32px; }
+button:hover { background: var(--btn-hover); }
+button:focus-visible { outline: 2px solid var(--bg-accent); outline-offset: 2px; }
+
+/* Modo compacto (iframe del Studio) */
+.compacto, .compacto body { background: transparent; }
+.compacto body { padding: 0; overflow: hidden; }
+.compacto main { max-width: none; }
+.compacto main > div { background: transparent !important; padding: 0 !important; gap: 6px !important; }
+/* El padding del bisel es 7 % del ancho del contenedor: se fija al 7 % del bisel. */
+.compacto main > div > div:first-child { width: min(300px, 92vw) !important; padding: calc(min(300px, 92vw) * 0.07) !important; }
+.compacto #ttl { font-size: 14px !important; color: var(--text-secondary) !important; min-height: 20px !important; }
+.compacto #cap,
+.compacto #cats,
+.compacto div:has(> #st0),
+.compacto div:has(> #st0) + div { display: none !important; }

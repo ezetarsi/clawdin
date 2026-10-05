@@ -1,0 +1,140 @@
+# Los tests de la PC en Linux: Python (server), C++ con zig (motor de caras y
+# firmware), Node (mockup y Clawdin Studio) y los de la CI, más una revisión de
+# la configuración del deploy. No compila con ESP-IDF: eso lo hace firmware.yml,
+# que llama a este workflow antes de publicar una versión.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    name: Tests en la PC (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Traer el repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Instalar Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tools/ci/requirements-dev.txt
+
+      # El Studio necesita Node 22.2 o más nuevo (tools/run_tests.py lo controla).
+      - name: Instalar Node 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      # Los tests usan el código real de xiaozhi (headers, scripts/build.py y el
+      # server) desde third_party, que no está en git: se baja en los commits fijados.
+      - name: Bajar xiaozhi-esp32 y xiaozhi-esp32-server a third_party
+        run: |
+          bash tools/ci/fetch_upstream.sh xiaozhi-esp32 third_party/xiaozhi-esp32
+          bash tools/ci/fetch_upstream.sh xiaozhi-esp32-server third_party/xiaozhi-esp32-server
+
+      # tools/run_tests.py y firmware/face/test/run_tests.js buscan .venv/bin/python.
+      - name: Crear el venv con las dependencias
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -r tools/ci/requirements-dev.txt
+
+      # Las ocho suites, también tools/ci/tests (suite "ci") y studio/test (suite "studio").
+      - name: Correr todas las suites (server, mockup, face, fw-host, fw-esp, fw-install, studio, ci)
+        run: .venv/bin/python tools/run_tests.py
+
+      - name: Subir los logs de los tests
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            build/test-logs/
+            build/ci-tests/**/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # La API del Studio corre en la imagen de xiaozhi-server (Python 3.10, aiohttp
+  # 3.13), no con el 3.12 del job de arriba: acá corren sus tests con esas versiones.
+  studio-python-3-10:
+    name: API del Studio con Python 3.10 y aiohttp 3.13 (como la imagen)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Traer el repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Instalar Python 3.10
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.10'
+          cache: pip
+          cache-dependency-path: tools/ci/requirements-studio-image.txt
+
+      # Para el contrato entre la página (studio/js) y la API.
+      - name: Instalar Node 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      # Para correr el OTA de verdad de xiaozhi-server contra el Studio (test_studio_ota.py).
+      - name: Bajar xiaozhi-esp32-server a third_party
+        run: bash tools/ci/fetch_upstream.sh xiaozhi-esp32-server third_party/xiaozhi-esp32-server
+
+      - name: Instalar las versiones de la imagen
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r tools/ci/requirements-studio-image.txt
+          python -c "import sys, aiohttp; print(sys.version); print('aiohttp', aiohttp.__version__)"
+
+      - name: Tests de la API del Studio
+        working-directory: server
+        run: python -m pytest tests/test_studio_*.py tests/test_deploy_studio.py -q -p no:cacheprovider
+
+  deploy:
+    name: Configuración del deploy (Compose y Caddy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Traer el repo
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Sólo valida la sintaxis y las variables; no construye la imagen (pesa varios GB).
+      # El .env es una copia del ejemplo (sin claves) y se borra al terminar.
+      - name: Validar docker-compose.yml (y el de la red local)
+        env:
+          CLAWDIN_DOMAIN: clawdin.example.com
+          STUDIO_TOKEN: token-de-mentira-solo-para-validar-la-config
+        working-directory: deploy
+        run: |
+          cp .env.example .env
+          trap 'rm -f .env' EXIT
+          docker compose -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.lan.yml config --quiet
+          docker compose -f docker-compose.yml config --services | sort | tr '\n' ' ' | grep -qx 'caddy studio xiaozhi '
+
+      - name: Validar el Caddyfile con caddy:2 (con y sin MAC)
+        working-directory: deploy
+        run: |
+          for device in '*' 'aa:bb:cc:dd:ee:ff'; do
+            docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" \
+              -e CLAWDIN_DOMAIN=clawdin.example.com -e "CLAWDIN_DEVICE_ID=$device" \
+              caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          done

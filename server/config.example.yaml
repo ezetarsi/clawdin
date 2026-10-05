@@ -143,9 +143,9 @@ LLM:
 TTS:
   ClawdinRobotTTS:
     type: clawdin_robot
-    # wall_e_3 es la elegida. Más inocentes: chiquitin_tomas (G), pompita_elena (H),
+    # timido_tomas (F) es la elegida; wall_e_3 es la primera referencia. Más inocentes: chiquitin_tomas (G), pompita_elena (H),
     # juguete_valentina_uy (I). Muestras en design/voz/muestras_preset/.
-    preset: ${CLAWDIN_TTS_PRESET:-wall_e_3}
+    preset: ${CLAWDIN_TTS_PRESET:-timido_tomas}
     output_dir: tmp/
 
 # ----------------------------------------------------------------------------- intents de Clawdin

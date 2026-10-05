@@ -1,6 +1,6 @@
 # Arquitectura de Clawdin
 
-Cómo se mueven los datos entre el aparato, el servidor de voz, los servicios en la nube y Claude Code. Para instalar y desplegar, ver el [README](../README.md) y [deploy/README.md](../deploy/README.md).
+Cómo se mueven los datos entre el aparato, el servidor de voz, Clawdin Studio, GitHub Actions, los servicios en la nube y Claude Code. Para instalar y desplegar, ver el [README](../README.md) y [deploy/README.md](../deploy/README.md).
 
 ## Las piezas
 
@@ -45,7 +45,10 @@ Cómo se mueven los datos entre el aparato, el servidor de voz, los servicios en
 | intents | `server/clawdin/intents` | Si la frase se contesta sin LLM y qué herramientas del aparato llamar. |
 | `clawdin_claude` | `server/clawdin/llm` | Persona, conversión al formato de Anthropic, streaming, herramientas, errores hablados. |
 | `clawdin_robot` | `server/clawdin/tts` | Texto → voz de robotito (Edge es-AR + efecto). |
-| `deploy` | `server/clawdin/deploy`, `deploy/` | Instala los puentes en el server, arma la config desde el `.env`, TLS. |
+| `deploy` | `server/clawdin/deploy`, `deploy/` | Instala los puentes en el server, arma la config desde el `.env`, TLS, el Studio como otro servicio. |
+| Clawdin Studio (página) | `studio/` | La web que usás desde Chrome o Edge: instalar por USB (Web Serial + esptool-js), consola serie, subir versiones y elegir la del OTA, elegir la voz. Valida los builds antes de subirlos. |
+| Clawdin Studio (API) | `server/clawdin/studio_api` | Token, versiones de firmware (validación de las imágenes de ESP-IDF), qué versión se ofrece por OTA (`data/bin`), la voz activa (`settings.json`) y las muestras. Sirve también la página. |
+| CI del firmware | `.github/workflows`, `tools/ci` | Arma xiaozhi-esp32 con Clawdin, compila con ESP-IDF 6.1, pone la versión (`PROJECT_VER`) y la URL de OTA, y empaqueta la imagen completa, la app y `version.json`. |
 
 ## 1. Arranque y conexión
 
@@ -56,7 +59,8 @@ Clawdin                                   Caddy                      xiaozhi-ser
    │───────────────────────────────────────▶│ sí ─────────────────────────▶│ OTAHandler
    │ ◀──────────────────────────────────────┼──────────────────────────────│ server_time (offset −180 min),
    │                                        │                              │ websocket.url = wss://dominio/xiaozhi/v1/,
-   │                                        │                              │ websocket.token (JWT con CLAWDIN_AUTH_KEY)
+   │                                        │                              │ websocket.token (JWT con CLAWDIN_AUTH_KEY),
+   │                                        │                              │ firmware.url si hay una versión nueva (ver 7)
    │ wss://dominio/xiaozhi/v1/  (Authorization: Bearer token, Device-Id, Protocol-Version)
    │───────────────────────────────────────▶│─────────────────────────────▶│ verifica token
    │ hello {audio 16 kHz Opus 60 ms, features.mcp}                          │
@@ -65,7 +69,7 @@ Clawdin                                   Caddy                      xiaozhi-ser
    │ ── herramientas del aparato ─────────────────────────────────────────▶│ (se suman a las de Claude)
 ```
 
-- El OTA corre en cada encendido. La URL de OTA se fija al compilar (`CONFIG_OTA_URL`).
+- El OTA corre en cada encendido. La URL de OTA se fija al compilar (`CONFIG_OTA_URL`, la variable `CLAWDIN_OTA_URL` del repo en GitHub Actions) y es todo lo que el aparato sabe de su servidor: después de un chequeo exitoso, xiaozhi marca la app como buena (`MarkCurrentVersionValid`) y de ahí en más le hace caso a ese servidor. Por eso la CI no compila sin esa variable y el Studio rechaza un firmware que traiga otra URL (por ejemplo la de fábrica, la nube de xiaozhi).
 - `server_time` pone en hora al aparato: sin eso no hay modo noche ni `reloj`. `timezone_offset: -3` en la config del server se manda como −180 minutos.
 - El token lo da el OTA a cualquier aparato que lo pida; lo que de verdad cierra el servidor es el filtro de Caddy por `Device-Id` (la MAC). Ver [deploy/README.md](../deploy/README.md).
 
@@ -159,7 +163,70 @@ cada 33 ms (tarea clawdin_face, núcleo 1):
 
 Estimado en la PC (píxeles cambiados a 10 Mpx/s, sin CASET/RASET ni cuadros completos): entre 0,1 y 2,2 ms de bus por cuadro en promedio (peor caso 9,95 ms) contra 21,7 ms de un cuadro completo. El tiempo de CPU en el ESP32-S3 está sin medir.
 
-## 6. Configuración y secretos
+## 6. Clawdin Studio
+
+```
+navegador ──HTTPS──▶ Caddy ──▶ studio:8080 (python -m clawdin.studio_api)
+                               ├─ /          la página (studio/: HTML, CSS y módulos de JS)
+                               ├─ /api/...   JSON, con Authorization: Bearer <STUDIO_TOKEN>
+                               └─ /files/... firmware y muestras de voz (sin token, sólo lectura)
+              │ escribe                                           │ escribe (al elegir el OTA)
+              ▼                                                   ▼
+    studio-data: settings.json, firmware/<versión>/       ota-bin: <placa>_<versión>.bin
+              │ lee (montado de sólo lectura)                     │ lee (montado de sólo lectura)
+              ▼                                                   ▼
+    TTS clawdin_robot, en cada frase                      OTAHandler de xiaozhi, cuando Clawdin pregunta
+```
+
+- Todo va por el mismo dominio que la voz: Caddy manda `/xiaozhi/` al server de voz (con el filtro de `Device-Id`) y todo lo demás al Studio.
+- El token del Studio (`STUDIO_TOKEN`) se pega una vez en la página, queda en `sessionStorage` de esa pestaña y viaja sólo a `/api` como `Authorization: Bearer`. La API lo compara en tiempo constante y bloquea a quien se equivoca 10 veces en 10 minutos.
+- `/files` va sin token porque `<audio>` y ESP Web Tools no mandan encabezados; sólo sirve `firmware/<versión>/<clave>/{merged.bin, app.bin, manifest.json}` y `voices/<voz>.mp3`. La clave son 32 caracteres del sha256 de la app y sólo sale de `/api/firmware/versions`: los binarios no se pueden adivinar recorriendo versiones. `version.json` (changelog y commits del repo privado) no se sirve.
+- La página lleva una `Content-Security-Policy` estricta: scripts propios (esptool-js va copiado en `studio/vendor`, con el SHA-256 fijado en un test) y, de afuera, sólo la carpeta de ESP Web Tools 10.4.0 en unpkg (el plan B, que se carga sólo si alguien lo pide). La página tiene el token: un script de un CDN podría leerlo y publicar firmware. La carita (`/face/`) es lo único que se puede mostrar en un iframe, y sólo dentro del Studio.
+- **La voz:** `PUT /api/settings {"voice_preset": "chiquitin_tomas"}` escribe `settings.json` de forma atómica. El TTS (`clawdin_robot`) lo lee antes de cada frase: el cambio vale desde la frase siguiente, también en una charla abierta. Le gana a `CLAWDIN_TTS_PRESET`; si el archivo está roto, sigue con la voz de la config.
+
+## 7. Firmware: de GitHub Actions al aparato
+
+```
+GitHub Actions (firmware.yml, contenedor espressif/idf:v6.1)
+   overlay.sh       xiaozhi-esp32 (0d576d3) + firmware/clawdin; PROJECT_VER = versión; CONFIG_OTA_URL
+                    (https, obligatoria); app firmada con el secret CLAWDIN_SIGNING_KEY (RSA-3072)
+   build_in_idf.sh  scripts/build.py <variante> --name <variante> --language es-ES
+   release_meta.py  chip ESP32-S3, versión y URL de OTA adentro de la app, bloque de firma,
+                    la app de la imagen completa = la del OTA
+   ─▶ artefacto (y release con un tag v*): <variante>-merged-<v>.bin, <variante>_<v>.bin,
+      manifest.json, version.json, CHANGELOG.md, SHA256SUMS
+        │ lo bajás y lo soltás en el Studio (Actualizaciones)
+        ▼
+página   lee las cabeceras: ESP32-S3, versión de version.json = la de la app = la de la imagen completa,
+         la app de la imagen completa = la del OTA, ota_url = la de este servidor y está adentro de la app
+   ─▶ POST /api/firmware/upload (merged, app, version_json)
+API      valida lo mismo, arma manifest.json (ESP Web Tools) y guarda firmware/<v>/ (nunca pisa una versión)
+        │
+        ├─ USB, la primera vez (sección Firmware)
+        │     manifest.json ─▶ baja merged.bin ─▶ esptool-js por Web Serial: modo descarga, graba en 0x0,
+        │     verifica con MD5, reinicia ─▶ muestra la MAC (para CLAWDIN_DEVICE_ID)
+        │
+        └─ OTA (Usar para el OTA)
+              POST /api/firmware/ota-target ─▶ copia app.bin a data/bin/<placa>_<v>.bin
+              (verifica el sha256) y saca las otras de los modelos de Clawdin
+                    │ la próxima vez que Clawdin se prende
+                    ▼
+Clawdin  POST /xiaozhi/ota/ {board.type: clawdin-amoled-1.75 (o -1.75c), application.version}
+OTAHandler de xiaozhi: la versión más alta de data/bin de ese modelo, si es más nueva que la del aparato
+   ◀─ firmware.url = https://dominio/xiaozhi/ota/download/<placa>_<v>.bin
+Clawdin  GET de esa URL (sin Device-Id: Caddy la deja pasar) ─▶ la otra partición OTA
+         ─▶ esp_ota_end verifica la firma (la misma clave que la app que corre) ─▶ reinicia
+```
+
+- La versión es de 2 a 4 números (`0.2.0`, `0.2.0.5`): el tag `vX.Y.Z` (siempre tres números, así `X.Y.Z.N` de `main` queda entre dos versiones) o, en `main`, `<tag>.<commits desde el tag>`. Es lo único que el aparato sabe comparar (`Ota::ParseVersion`), y se valida en la CI, en la página y en la API.
+- Cada placa reporta su modelo (`BOARD_TYPE`, el `"type"` del `config.json` de su carpeta): `clawdin-amoled-1.75` o `clawdin-amoled-1.75c`. El OTA de xiaozhi busca por ese modelo, así que una placa nunca recibe el firmware de la otra (tienen pines distintos).
+- La app va firmada (RSA-3072, el esquema de secure boot v2, pero sin secure boot por hardware: no se queman eFuses). Al actualizar por OTA, el aparato sólo acepta apps firmadas con una clave del bloque de firma de la app que está corriendo. Alguien con el token del Studio o con acceso a `data/bin` ya no puede mandarle cualquier firmware: necesita la clave, que vive en un secret de GitHub. Si la clave se pierde, hay que grabar por USB un build firmado con una nueva.
+- La versión de `version.json` tiene que ser la que lleva la app adentro (`esp_app_desc_t`): si no, el aparato vería siempre "una versión nueva" y se actualizaría en cada encendido.
+- Nunca baja de versión, el server cachea `data/bin` 30 segundos y el aparato pregunta sólo al encenderse.
+- Por USB se graba la imagen completa desde 0x0: se borra lo que el aparato guarda en NVS (WiFi, tokens, modo). Por OTA sólo cambia la partición de la app.
+- El detalle de la compilación, las versiones y los archivos de cada build está en [tools/ci/README.md](../tools/ci/README.md).
+
+## 8. Configuración y secretos
 
 ```
 deploy/.env  (claves, dominio, MAC; chmod 600, fuera de git)
@@ -178,8 +245,10 @@ python app.py ─▶ load_config: config.yaml de fábrica + data/.config.yaml (m
 - Las claves de Anthropic, Groq y OpenAI tampoco quedan en `data/.config.yaml` (que vive en un volumen persistente): la plantilla las pone como `$${VAR}`, el archivo queda con `${VAR}` y los proveedores de Clawdin las leen del entorno del contenedor. La única que queda escrita es `CLAWDIN_AUTH_KEY`, porque el server la lee sólo de `server.auth_key`.
 - Si falta una clave, el contenedor no arranca y el log dice cuál.
 - Caddy sólo recibe `CLAWDIN_DOMAIN` y `CLAWDIN_DEVICE_ID`.
+- El Studio no lee el `.env` entero: `docker-compose.yml` le pasa sólo `STUDIO_TOKEN`, `STUDIO_ORIGIN`, `CLAWDIN_DOMAIN`, `CLAWDIN_VISION_URL`, `STUDIO_EXPECTED_OTA_URL`, `STUDIO_TRUSTED_PROXIES` y `CLAWDIN_TTS_PRESET`. Tampoco monta `data/` (donde está `data/.config.yaml`): sólo `data/studio` y `data/bin`, los dos volúmenes que comparte con xiaozhi. Corre con el disco de la imagen de sólo lectura y sin capacidades de Linux.
+- En GitHub, `CLAWDIN_OTA_URL` es una variable del repo (no un secreto: queda adentro del firmware). El único secret es `CLAWDIN_SIGNING_KEY`, la clave con la que se firma la app: entra al paso que la escribe en un archivo del runner (nunca a un script con `${{ }}` ni a un artefacto) y se borra al terminar, falle lo que falle.
 
-## 7. Qué sale a Internet y qué se guarda
+## 9. Qué sale a Internet y qué se guarda
 
 | Destino | Qué recibe | Cuándo |
 |---|---|---|
@@ -188,16 +257,18 @@ python app.py ─▶ load_config: config.yaml de fábrica + data/.config.yaml (m
 | Microsoft (Edge TTS) | El texto de cada respuesta | Cada respuesta hablada |
 | Open-Meteo | Coordenadas de la ciudad configurada (o el nombre de la que preguntes) | Al preguntar el clima (cache de 10 min) |
 | Let's Encrypt | El dominio | Al sacar o renovar el certificado |
+| unpkg (desde tu navegador) | El pedido de ESP Web Tools 10.4.0 | Sólo si usás el plan B del instalador (esptool-js sale del propio Studio) |
+| GitHub | El código del repo (privado) | En cada build de la CI; los artefactos y releases quedan ahí |
 
 Con esta config no se usan los servicios en China que trae xiaozhi-server de fábrica: la geolocalización por IP (whois.pconline.com.cn), el clima de QWeather y el panel de administración.
 
 Qué se guarda:
 
 - **Aparato (NVS):** tokens acumulados y de hoy, festejos de hoy, si ya "nació", modo oficina/drama, brillo y volumen.
-- **Servidor:** nada de la charla entre sesiones (`Memory: nomem`); los WAV temporales se borran (`delete_audio: true`). Los logs (`tmp/server.log`) tienen los textos reconocidos.
-- **Navegador:** nada.
+- **Servidor:** nada de la charla entre sesiones (`Memory: nomem`); los WAV temporales se borran (`delete_audio: true`). Los logs (`tmp/server.log`) tienen los textos reconocidos. El Studio guarda la voz elegida, el firmware subido y la versión ofrecida por OTA.
+- **Navegador:** el token del Studio, sólo mientras está abierta la pestaña (`sessionStorage`), y el tema claro u oscuro.
 
-## 8. Tests que cubren las uniones
+## 10. Tests que cubren las uniones
 
 | Unión | Test |
 |---|---|
@@ -213,3 +284,10 @@ Qué se guarda:
 | TTS ↔ clase base y cargador reales | `server/tests/test_tts_provider.py` |
 | LLM ↔ `Dialogue` y `textUtils` reales | `server/tests/test_llm_provider.py`, `test_llm_persona.py` |
 | `deploy/` ↔ repo (rutas, variables, versión fijada) | `server/tests/test_integration_wiring.py` |
+| `deploy/` ↔ Studio (servicio, volúmenes que leen el TTS y el OTA, rutas de Caddy, imagen, `.dockerignore`) | `server/tests/test_deploy_studio.py`; sintaxis con `docker compose config` y `caddy validate` en `tests.yml` |
+| Página del Studio ↔ API del Studio (el código de `studio/js` en Node contra la API de verdad, la página servida, la CSP) | `server/tests/test_studio_contract.py` |
+| Studio ↔ OTA real de xiaozhi-server | `server/tests/test_studio_ota.py` |
+| Studio ↔ TTS (cambio de voz en una charla abierta) | `server/tests/test_studio_tts.py` |
+| CI ↔ Studio (`version.json`, nombres de los archivos, de `release_meta.py package` hasta `data/bin`) | `tools/ci/tests/test_release_meta.py`, `test_studio_pipeline.py` |
+| CI ↔ xiaozhi-esp32 (`overlay.sh`, `scripts/build.py`) | `tools/ci/tests/test_overlay.py`, `test_build_in_idf.py` |
+| Lo que se sube a git (tamaño, secretos, binarios) | `tools/ci/tests/test_repo.py` |

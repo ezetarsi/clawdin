@@ -197,8 +197,8 @@ def test_is_a_real_xiaozhi_tts_provider(xz, fake_edge, tmp_path):
     assert xz.provider.TTSProvider is xz.provider.ClawdinRobotTTSProvider
     assert tts.interface_type == xz.dto.InterfaceType.NON_STREAM
     assert tts.audio_file_type == "wav"
-    assert tts.preset.name == "wall_e_3"
-    assert (tts.voice, tts.edge_rate, tts.edge_pitch) == ("es-AR-TomasNeural", "+5%", "+0Hz")
+    assert tts.preset.name == "timido_tomas"
+    assert (tts.voice, tts.edge_rate, tts.edge_pitch) == ("es-AR-TomasNeural", "-10%", "+15Hz")
 
 
 def test_preset_from_config_by_letter(xz, fake_edge, tmp_path):

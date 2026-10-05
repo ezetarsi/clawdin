@@ -5,9 +5,12 @@ copies of main/CMakeLists.txt, main/Kconfig.projbuild, the stock board folders'
 config.json files and scripts/build.py (all read from the read-only reference
 in third_party, never modified), runs the installer twice (idempotence) and
 then asks build.py itself to:
-  - list every board variant (manufacturer / duplicate checks included),
+  - list every board variant (manufacturer / duplicate checks included), with
+    each Clawdin board in its own folder and reporting its own type,
   - resolve CONFIG_BOARD_TYPE_* for both Clawdin variants,
   - confirm USE_DEVICE_AEC accepts the Clawdin board types.
+It also checks that the installer upgrades a tree patched by its older version
+(both boards in one BOARD_DIR).
 
     D:\\clawdin\\.venv\\Scripts\\python.exe check_install.py
 """
@@ -68,23 +71,26 @@ def check_with_buildpy() -> int:
     failures = 0
     try:
         spec.loader.exec_module(module)  # build.py does os.chdir() to the scratch root
-        variants = module._collect_variants()
-        ours = [v for v in variants if v.get("board") == "clawdin-amoled-1.75"]
-        names = sorted(v.get("name") for v in ours)
-        print(f"build.py ve {len(variants)} variantes; Clawdin: {names}")
-        if names != ["clawdin-amoled-1.75", "clawdin-amoled-1.75c"]:
-            print("FALLO: variantes de Clawdin inesperadas")
+        variants = module._collect_variants()  # también rechaza tipos y nombres repetidos
+        boards = ("clawdin-amoled-1.75", "clawdin-amoled-1.75c")
+        ours = [v for v in variants if v.get("board") in boards]
+        found = sorted((v.get("board"), v.get("name"), v.get("type")) for v in ours)
+        print(f"build.py ve {len(variants)} variantes; Clawdin: {found}")
+        # Cada placa con su BOARD_TYPE: el OTA de xiaozhi-server busca por ese modelo.
+        if found != [(b, b, b) for b in boards]:
+            print("FALLO: variantes de Clawdin inesperadas (cada placa con su carpeta y su tipo)")
             failures += 1
-        with open(os.path.join(SCRATCH, "main", "boards", "clawdin-amoled-1.75", "config.json"), encoding="utf-8") as f:
-            cfg = json.load(f)
-        for build in cfg["builds"]:
-            symbol = module._resolve_board_config("clawdin-amoled-1.75", cfg["target"],
-                                                  build["sdkconfig_append"], variant_name=build["name"])
-            print(f"  {build['name']}: {symbol}")
-            expected = [s.split("=")[0] for s in build["sdkconfig_append"] if s.startswith("CONFIG_BOARD_TYPE_")][0]
-            if symbol != expected:
-                print(f"FALLO: esperaba {expected}")
-                failures += 1
+        for board in boards:
+            with open(os.path.join(SCRATCH, "main", "boards", board, "config.json"), encoding="utf-8") as f:
+                cfg = json.load(f)
+            for build in cfg["builds"]:
+                symbol = module._resolve_board_config(board, cfg["target"],
+                                                      build["sdkconfig_append"], variant_name=build["name"])
+                print(f"  {board} / {build['name']}: {symbol}")
+                expected = [s.split("=")[0] for s in build["sdkconfig_append"] if s.startswith("CONFIG_BOARD_TYPE_")][0]
+                if symbol != expected:
+                    print(f"FALLO: esperaba {expected}")
+                    failures += 1
         deps = module._kconfig_config_board_dependencies("USE_DEVICE_AEC")
         for symbol in ("CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75", "CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75C"):
             ok = symbol in deps or symbol.removeprefix("CONFIG_") in deps
@@ -98,6 +104,22 @@ def check_with_buildpy() -> int:
     return failures
 
 
+def check_upgrade_from_old_install() -> int:
+    """Un main/CMakeLists.txt parcheado por el instalador viejo (las dos placas en la misma carpeta)."""
+    spec = importlib.util.spec_from_file_location("clawdin_installer", os.path.join(CLAWDIN, "tools", "install_into_xiaozhi.py"))
+    installer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(installer)
+    with open(os.path.join(XIAOZHI, "main", "CMakeLists.txt"), encoding="utf-8") as f:
+        clean = f.read().replace("\r\n", "\n")
+    patched, _ = installer.patch_cmake(clean)
+    old = patched.replace(installer.CMAKE_BRANCH, installer.OLD_CMAKE_BRANCH)
+    upgraded, note = installer.patch_cmake(old)
+    ok = (upgraded == patched and installer.OLD_CMAKE_BRANCH not in upgraded
+          and upgraded.count('set(BOARD_DIR "clawdin-amoled-1.75c")') == 1)
+    print(f"  instalacion vieja: {note} ({'ok' if ok else 'MAL'})")
+    return 0 if ok else 1
+
+
 def main() -> int:
     if not os.path.isdir(XIAOZHI):
         print(f"Falta la referencia en {XIAOZHI}")
@@ -106,7 +128,7 @@ def main() -> int:
     if run_installer() != 0:
         print("FALLO: el instalador devolvio error")
         return 1
-    failures = check_with_buildpy()
+    failures = check_with_buildpy() + check_upgrade_from_old_install()
     print("Instalacion validada con build.py." if failures == 0 else f"{failures} fallas.")
     return 0 if failures == 0 else 1
 

@@ -1,10 +1,52 @@
+# Entornos y dependencias
 .venv/
-third_party/
+venv/
+node_modules/
 __pycache__/
 *.pyc
+.pytest_cache/
+
+# Clones de referencia de upstream (sólo lectura, se bajan aparte)
+third_party/
+
+# Salidas de compilación, de los tests y de la CI
 build/
+dist/
+debug/
 *.o
 *.exe
 *.ppm
+*.log
+
+# Firmware y binarios generados (salen de GitHub Actions; no van al repo)
+*.bin
+*.elf
+*.map
+*.zip
+sdkconfig
+sdkconfig.old
+managed_components/
+dependencies.lock
+
+# Secretos: claves, tokens y certificados. Sólo se suben los .env.example.
 .env
-data/.config.yaml
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Datos que generan el server de voz (data/.config.yaml tiene CLAWDIN_AUTH_KEY)
+# y el Studio cuando corren en la PC
+**/data/.config.yaml
+/data/
+server/data/
+deploy/data/
+studio-data/
+
+# Editores y sistema
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

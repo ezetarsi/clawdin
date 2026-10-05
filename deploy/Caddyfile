@@ -1,16 +1,32 @@
-# Proxy con TLS para el server de Clawdin (Caddy 2).
+# Proxy con TLS para el server de Clawdin y Clawdin Studio (Caddy 2).
 #
 # - Certificado de Let's Encrypt automático para CLAWDIN_DOMAIN (el DNS tiene que
 #   apuntar al VPS y los puertos 80 y 443 tienen que estar abiertos).
-# - wss://<dominio>/xiaozhi/v1/  ->  xiaozhi:8000 (websocket; Caddy lo proxea solo)
-# - https://<dominio>/xiaozhi/ota/ ->  xiaozhi:8003 (el aparato pide acá la URL del websocket)
-# - Todo lo demás: 404.
+# - Todo va por el mismo dominio:
+#     wss://<dominio>/xiaozhi/v1/                   -> xiaozhi:8000 (websocket de voz; Caddy lo proxea solo)
+#     https://<dominio>/xiaozhi/ota/                -> xiaozhi:8003 (URL del websocket, hora y si hay firmware nuevo)
+#     https://<dominio>/xiaozhi/ota/download/*.bin  -> xiaozhi:8003 (la descarga del OTA)
+#     https://<dominio>/                            -> studio:8080 (Clawdin Studio: la página, /api y /files)
+#   /mcp/ (la visión de xiaozhi; Clawdin no tiene cámara): 404.
 #
 # Filtro por aparato: el firmware de xiaozhi manda el encabezado Device-Id (su MAC,
-# por ejemplo aa:bb:cc:dd:ee:ff) en el OTA y en el websocket. Si CLAWDIN_DEVICE_ID
-# es "*" (el default), pasa cualquier pedido que lo traiga; poné la MAC de tu Clawdin
-# para que nadie más pueda usar tus claves. Para más de un aparato, agregá otra
-# línea "header Device-Id <mac>" dentro del bloque "not" (se combinan con O).
+# por ejemplo aa:bb:cc:dd:ee:ff) en el chequeo de versión y en el websocket. Si
+# CLAWDIN_DEVICE_ID es "*" (el default), pasa cualquier pedido que lo traiga; poné
+# la MAC de tu Clawdin para que nadie más pueda usar tus claves. Para más de un
+# aparato, agregá otra línea "header Device-Id <mac>" dentro del bloque "not" (se
+# combinan con O).
+#
+# La descarga del firmware (Ota::Upgrade en main/ota.cc de xiaozhi) NO manda
+# Device-Id: por eso /xiaozhi/ota/download/ no pasa por el filtro. Sólo sirve los
+# .bin que el Studio dejó en data/bin, que igual son públicos en /files/firmware/
+# (el firmware no lleva claves).
+#
+# El Studio tampoco pasa por el filtro (el navegador no manda Device-Id): todo lo
+# que cambia algo pide el token del Studio (STUDIO_TOKEN); la página, el firmware
+# publicado y las muestras de voz son públicos y de sólo lectura.
+#
+# Los bloques "handle" son excluyentes y Caddy los ordena por la ruta, de la más
+# específica a la más general; el que no tiene ruta (el Studio) va último.
 #
 # Las variables {$...} las reemplaza Caddy al leer el archivo (vienen del
 # environment del servicio en docker-compose.yml).
@@ -22,13 +38,34 @@
 		}
 	}
 
-	# route respeta el orden escrito: primero el filtro, después el proxy.
-	route {
-		respond @desconocido 404
+	# Sólo HTTPS para este dominio (la página del Studio manda su token).
+	header Strict-Transport-Security "max-age=31536000"
 
-		reverse_proxy /xiaozhi/v1* xiaozhi:8000
-		reverse_proxy /xiaozhi/ota* xiaozhi:8003
+	# 1. La descarga del OTA, sin filtro (ver arriba).
+	handle /xiaozhi/ota/download/* {
+		reverse_proxy xiaozhi:8003
+	}
 
+	# 2. El aparato: chequeo de versión y websocket, sólo con su Device-Id.
+	handle /xiaozhi/* {
+		# route respeta el orden escrito: primero el filtro, después el proxy.
+		route {
+			respond @desconocido 404
+
+			reverse_proxy /xiaozhi/v1* xiaozhi:8000
+			reverse_proxy /xiaozhi/ota* xiaozhi:8003
+
+			respond 404
+		}
+	}
+
+	# 3. La visión de xiaozhi no se usa.
+	handle /mcp/* {
 		respond 404
+	}
+
+	# 4. Todo lo demás es Clawdin Studio.
+	handle {
+		reverse_proxy studio:8080
 	}
 }

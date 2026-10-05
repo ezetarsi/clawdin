@@ -1,0 +1,233 @@
+# Compila el firmware de Clawdin con ESP-IDF en GitHub y, con un tag v*, publica
+# la versión. Qué hace cada paso y cómo usarlo: tools/ci/README.md.
+#
+# Configuración del repo (Settings → Secrets and variables → Actions):
+#   Variable CLAWDIN_OTA_URL      https://<tu dominio>/xiaozhi/ota/ (obligatoria: sin
+#                                 ella el firmware le haría caso a la nube de xiaozhi)
+#   Secret   CLAWDIN_SIGNING_KEY  clave RSA-3072 en PEM con la que se firma la app
+#                                 (obligatorio: el aparato sólo acepta por OTA apps
+#                                 firmadas con esa clave)
+#   Variable CLAWDIN_OTA_ALLOW_HTTP  "true" sólo para probar en la red local con una
+#                                 URL http:// (nunca vale para un tag)
+name: Firmware
+
+on:
+  push:
+    branches: [main]
+    # Los filtros de rutas no se evalúan para los tags: todo tag v* compila.
+    tags: ['v*']
+    paths:
+      - 'firmware/**'
+      - 'tools/ci/**'
+      - '.github/workflows/firmware.yml'
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: 'Variante de la placa'
+        type: choice
+        options:
+          - clawdin-amoled-1.75
+          - clawdin-amoled-1.75c
+        default: clawdin-amoled-1.75
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-${{ github.ref }}
+  # Un push nuevo a main cancela la compilación anterior; un tag nunca se cancela.
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  VARIANT: ${{ inputs.variant || 'clawdin-amoled-1.75' }}
+  LANGUAGE: es-ES
+  XIAOZHI_TREE: build/ci/xiaozhi-esp32
+
+jobs:
+  # Antes de publicar una versión pasan todos los tests (los mismos de tests.yml).
+  tests:
+    name: Tests
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/tests.yml
+
+  build:
+    name: Compilar ${{ inputs.variant || 'clawdin-amoled-1.75' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      artifact: ${{ steps.names.outputs.artifact }}
+    steps:
+      - name: Traer el repo con toda la historia (versión y changelog)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          # El token no queda en .git/config: el repo se monta en el contenedor de ESP-IDF.
+          persist-credentials: false
+
+      - name: Leer las versiones fijadas de upstream
+        run: grep -E '^[A-Z0-9_]+=' tools/ci/upstream.env | tr -d '\r' >> "$GITHUB_ENV"
+
+      - name: Calcular la versión
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: python3 tools/ci/release_meta.py version
+
+      # Ningún build sale sin la URL de OTA de tu servidor ni sin firmar: uno con la
+      # de fábrica de xiaozhi, instalado por USB, le haría caso para siempre a esa
+      # nube (que le puede mandar cualquier firmware), y uno sin firmar acepta
+      # cualquier app por OTA. El Studio tampoco los acepta.
+      - name: Revisar la variante, la URL de OTA y la clave de firma
+        id: names
+        env:
+          CLAWDIN_OTA_URL: ${{ vars.CLAWDIN_OTA_URL }}
+          ALLOW_HTTP: ${{ github.ref_type != 'tag' && vars.CLAWDIN_OTA_ALLOW_HTTP == 'true' }}
+          HAS_SIGNING_KEY: ${{ secrets.CLAWDIN_SIGNING_KEY != '' }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          case "$VARIANT" in
+            clawdin-amoled-1.75|clawdin-amoled-1.75c) ;;
+            *) echo "::error::variante desconocida: $VARIANT"; exit 1 ;;
+          esac
+          if [ -z "$CLAWDIN_OTA_URL" ]; then
+            echo "::error::falta la variable CLAWDIN_OTA_URL del repo (https://<tu dominio>/xiaozhi/ota/); sin ella el aparato le preguntaría a la nube de xiaozhi y le haría caso para siempre"
+            exit 1
+          fi
+          case "$CLAWDIN_OTA_URL" in
+            https://*) ;;
+            *)
+              if [ "$ALLOW_HTTP" != "true" ]; then
+                echo "::error::CLAWDIN_OTA_URL tiene que ser https:// (http:// sólo para la red local, con la variable CLAWDIN_OTA_ALLOW_HTTP=true y nunca en un tag)"
+                exit 1
+              fi
+              echo "::warning::URL de OTA sin TLS (CLAWDIN_OTA_ALLOW_HTTP): sólo para probar en la red local"
+              ;;
+          esac
+          if [ "$HAS_SIGNING_KEY" != "true" ]; then
+            echo "::error::falta el secret CLAWDIN_SIGNING_KEY (la clave RSA-3072 con la que se firma la app; ver tools/ci/README.md)"
+            exit 1
+          fi
+          echo "artifact=clawdin-firmware-${VARIANT}-${VERSION}" >> "$GITHUB_OUTPUT"
+
+      # La clave queda sólo en el runner, fuera del repo, y se borra al final
+      # (también si algo falla). Nunca se muestra ni va a los artefactos.
+      - name: Preparar la clave de firma
+        env:
+          CLAWDIN_SIGNING_KEY: ${{ secrets.CLAWDIN_SIGNING_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$CLAWDIN_SIGNING_KEY" > "$RUNNER_TEMP/clawdin_signing_key.pem"
+          echo "CLAWDIN_SIGNING_KEY_FILE=$RUNNER_TEMP/clawdin_signing_key.pem" >> "$GITHUB_ENV"
+
+      - name: Armar xiaozhi-esp32 con Clawdin (tools/ci/overlay.sh)
+        env:
+          CLAWDIN_OTA_URL: ${{ vars.CLAWDIN_OTA_URL }}
+          CLAWDIN_OTA_ALLOW_HTTP: ${{ github.ref_type != 'tag' && vars.CLAWDIN_OTA_ALLOW_HTTP == 'true' }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash tools/ci/overlay.sh --dest "$XIAOZHI_TREE" --version "$VERSION" --signing-key "$CLAWDIN_SIGNING_KEY_FILE"
+
+      # ccache compara el compilador y las entradas de cada archivo, y el Component
+      # Manager guarda descargas verificadas: las dos cachés son seguras de reusar.
+      # No se cachea build/ ni managed_components/.
+      - name: Caché de ccache
+        uses: actions/cache@v6
+        with:
+          path: build/ci/cache/ccache
+          key: ccache-idf-${{ env.ESP_IDF_VERSION }}-${{ env.VARIANT }}-${{ github.sha }}
+          restore-keys: |
+            ccache-idf-${{ env.ESP_IDF_VERSION }}-${{ env.VARIANT }}-
+
+      - name: Caché del IDF Component Manager
+        uses: actions/cache@v6
+        with:
+          path: build/ci/cache/idf-component-manager
+          key: idf-components-${{ env.ESP_IDF_VERSION }}-${{ env.XIAOZHI_ESP32_COMMIT }}
+          restore-keys: |
+            idf-components-${{ env.ESP_IDF_VERSION }}-
+
+      # Corre adentro del contenedor espressif/idf:<versión> (como root) con el repo
+      # montado; el comando va dentro de comillas simples de "bash -c", así que no
+      # lleva comillas ni valores que no estén validados. La versión, la URL de OTA
+      # y la clave de firma las lee del árbol que armó overlay.sh. Fijada al commit
+      # de v1.2.0 (la rama v1 de la acción tiene el mismo action.yml).
+      - name: Compilar con ESP-IDF ${{ env.ESP_IDF_VERSION }}
+        uses: espressif/esp-idf-ci-action@e6f5c74232b1ccd4c97ed641f1e48553853f1fd5 # v1.2.0
+        with:
+          esp_idf_version: ${{ env.ESP_IDF_VERSION }}
+          target: esp32s3
+          command: bash tools/ci/build_in_idf.sh ${{ env.XIAOZHI_TREE }} ${{ env.VARIANT }} ${{ env.LANGUAGE }}
+
+      - name: Armar el paquete (imagen completa, OTA, manifest.json, version.json)
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          CLAWDIN_OTA_URL: ${{ vars.CLAWDIN_OTA_URL }}
+        run: |
+          python3 tools/ci/release_meta.py package --require-signed \
+            --tree "$XIAOZHI_TREE" --variant "$VARIANT" --language "$LANGUAGE" --out dist
+          cat dist/CHANGELOG.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Borrar la clave de firma
+        if: ${{ always() }}
+        run: rm -f "$RUNNER_TEMP/clawdin_signing_key.pem" "$XIAOZHI_TREE/clawdin_signing_key.pem"
+
+      - name: Subir el firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.names.outputs.artifact }}
+          path: dist/
+          if-no-files-found: error
+
+      - name: Juntar lo necesario para depurar
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p debug
+          for f in build/xiaozhi.elf build/bootloader/bootloader.elf build/flasher_args.json \
+                   build/project_description.json sdkconfig dependencies.lock .clawdin-overlay; do
+            if [ -f "$XIAOZHI_TREE/$f" ]; then cp "$XIAOZHI_TREE/$f" debug/; fi
+          done
+          if [ -f build/ci/idf-build.log ]; then cp build/ci/idf-build.log debug/; fi
+
+      - name: Subir ELF, sdkconfig y log (para depurar)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.names.outputs.artifact || format('clawdin-firmware-run-{0}', github.run_id) }}-debug
+          path: debug/
+          retention-days: 14
+          if-no-files-found: warn
+
+  release:
+    name: Publicar la versión
+    needs: [tests, build]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Bajar el firmware
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: dist
+
+      - name: Crear la release en GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        # Una release no se pisa: correr el workflow con la otra variante sobre el
+        # mismo tag reemplazaría manifest.json y version.json por los de otra placa.
+        run: |
+          ls -l dist
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::la release $TAG ya existe y no se pisa; para volver a publicarla, borrala en GitHub (Releases) y corré el workflow de nuevo"
+            exit 1
+          fi
+          gh release create "$TAG" dist/* --verify-tag \
+            --title "Clawdin $VERSION" --notes-file dist/CHANGELOG.md

@@ -130,7 +130,7 @@ def test_real_initialize_modules_builds_our_providers(installed_tree):
 
     tts = modules["tts"]
     assert isinstance(tts, tts_mod.ClawdinRobotTTSProvider)
-    assert tts.preset.name == "wall_e_3"
+    assert tts.preset.name == "timido_tomas"
     assert sys.modules["core.providers.tts.clawdin_robot"].__file__.startswith(str(root))
 
     asr = modules["asr"]

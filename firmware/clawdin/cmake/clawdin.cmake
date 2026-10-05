@@ -10,12 +10,17 @@
 #       set(DEFAULT_EMOJI_COLLECTION noto-color-emoji_64)
 #       include("${CMAKE_CURRENT_SOURCE_DIR}/clawdin/cmake/clawdin.cmake")
 #   elseif(CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75C)
-#       (same lines)
+#       set(BOARD_DIR "clawdin-amoled-1.75c")
+#       (the same four lines)
+#
+# Each board has its own BOARD_DIR: xiaozhi takes BOARD_TYPE (what the device
+# reports and what xiaozhi-server's OTA matches) from that folder's config.json.
 #
 # Expected layout inside the xiaozhi checkout:
 #   main/clawdin/        <- firmware/clawdin  (director, render, display, drivers)
 #   main/clawdin_face/   <- firmware/face     (include/, src/)
-#   main/boards/clawdin-amoled-1.75/  <- firmware/clawdin/boards/clawdin-amoled-1.75
+#   main/boards/clawdin-amoled-1.75/   <- firmware/clawdin/boards/clawdin-amoled-1.75
+#   main/boards/clawdin-amoled-1.75c/  <- the same files + boards/clawdin-amoled-1.75c/config.json
 #
 # It runs in the scope of main/CMakeLists.txt, so it can append to SOURCES and
 # INCLUDE_DIRS before idf_component_register().

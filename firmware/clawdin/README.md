@@ -120,7 +120,7 @@ No hay pantalla de LVGL, pero LVGL sigue compilado porque otras partes de xiaozh
 python D:\clawdin\firmware\clawdin\tools\install_into_xiaozhi.py C:\ruta\a\xiaozhi-esp32
 ```
 
-Copia las carpetas, agrega la placa a `main/CMakeLists.txt` y a `main/Kconfig.projbuild`, y respeta los finales de línea de esos archivos. Se puede volver a correr después de actualizar Clawdin: no duplica nada. Con `--dry-run` muestra lo que haría sin escribir.
+Copia las carpetas (las dos placas, cada una en la suya), agrega las placas a `main/CMakeLists.txt` y a `main/Kconfig.projbuild`, y respeta los finales de línea de esos archivos. Se puede volver a correr después de actualizar Clawdin: no duplica nada, y si el checkout lo había parcheado una versión vieja del instalador (las dos placas en la misma carpeta) lo corrige. Con `--dry-run` muestra lo que haría sin escribir.
 
 ### A mano
 
@@ -128,6 +128,7 @@ Copia las carpetas, agrega la placa a `main/CMakeLists.txt` y a `main/Kconfig.pr
    - `firmware/clawdin/` (director, render, display, drivers, cmake) a `main/clawdin/`
    - `firmware/face/include` y `firmware/face/src` a `main/clawdin_face/`
    - `firmware/clawdin/boards/clawdin-amoled-1.75/` a `main/boards/clawdin-amoled-1.75/`
+   - lo mismo a `main/boards/clawdin-amoled-1.75c/`, y encima los archivos de `firmware/clawdin/boards/clawdin-amoled-1.75c/` (su `config.json`, con `"type": "clawdin-amoled-1.75c"`). Cada placa necesita su carpeta: xiaozhi saca el `BOARD_TYPE` que reporta el aparato del `config.json` de esa carpeta, y el OTA de xiaozhi-server busca las actualizaciones por ese modelo. Con una sola carpeta, las dos placas recibirían el firmware de la otra.
 2. En `main/CMakeLists.txt`, dentro de la cadena de placas (por ejemplo antes de la rama de `CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75`), agregar una rama por variante. Tiene que ser un símbolo por `elseif`, porque `scripts/build.py` lee estas líneas:
 
    ```cmake
@@ -138,7 +139,7 @@ Copia las carpetas, agrega la placa a `main/CMakeLists.txt` y a `main/Kconfig.pr
        set(DEFAULT_EMOJI_COLLECTION noto-color-emoji_64)
        include("${CMAKE_CURRENT_SOURCE_DIR}/clawdin/cmake/clawdin.cmake")
    elseif(CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75C)
-       set(BOARD_DIR "clawdin-amoled-1.75")
+       set(BOARD_DIR "clawdin-amoled-1.75c")
        set(BUILTIN_TEXT_FONT font_noto_sans_basic_30_4)
        set(BUILTIN_ICON_FONT font_material_symbols_30_4)
        set(DEFAULT_EMOJI_COLLECTION noto-color-emoji_64)
@@ -156,13 +157,14 @@ python scripts/build.py clawdin-amoled-1.75 --name clawdin-amoled-1.75 --languag
 idf.py -p COM5 flash monitor
 ```
 
-- Para la variante C: `--name clawdin-amoled-1.75c`.
+- Para la variante C: `python scripts/build.py clawdin-amoled-1.75c --name clawdin-amoled-1.75c --language es-ES` (su propia carpeta de placa).
 - `build.py` elige el target (`esp32s3`), aplica el `sdkconfig_append` de `config.json` y deja `build/merged-binary.bin`, que también se puede grabar con `esptool.py --chip esp32s3 write_flash 0x0 build/merged-binary.bin`.
 - Alternativa sin `build.py`: `idf.py set-target esp32s3`, `idf.py menuconfig` → *Xiaozhi Assistant* → *Board Type* → *Clawdin (Waveshare ESP32-S3-Touch-AMOLED-1.75)*, después `idf.py build flash monitor`.
 - `--language es-ES` usa los textos y sonidos en español de España de xiaozhi. La voz rioplatense la pone el servidor.
 - La palabra de activación queda la de fábrica; "Hola Clawdin" todavía no existe como modelo.
 - Hora local: xiaozhi pone el reloj con el `server_time` (con `timezone_offset`) que devuelve el servidor en la consulta de versión. Para la Argentina el servidor tiene que mandar `-180`. Sin hora, no hay modo noche ni `reloj`. `server/config.example.yaml` ya pone `timezone_offset: -3` (el server lo multiplica por 60).
-- Servidor propio: la URL de OTA por defecto de xiaozhi es la de su nube (`api.tenclass.net`). Para usar el servidor de Clawdin, compilá con `CONFIG_OTA_URL` apuntando a `https://<tu dominio>/xiaozhi/ota/` (en `idf.py menuconfig` → *Xiaozhi Assistant* → *Default OTA URL*, o en el `sdkconfig_append` de tu copia de `config.json`). Ver `deploy/README.md`.
+- Servidor propio: la URL de OTA por defecto de xiaozhi es la de su nube (`api.tenclass.net`). Para usar el servidor de Clawdin, compilá con `CONFIG_OTA_URL` apuntando a `https://<tu dominio>/xiaozhi/ota/` (en `idf.py menuconfig` → *Xiaozhi Assistant* → *Default OTA URL*, o en el `sdkconfig_append` de tu copia de `config.json`). Un firmware con la URL de fábrica, una vez instalado, le hace caso a esa nube y no a tu servidor; el Studio no lo acepta. Ver `deploy/README.md`.
+- Firma: los builds de la CI van firmados (`tools/ci/overlay.sh --signing-key`, ver `tools/ci/README.md`) y sólo aceptan por OTA apps firmadas con la misma clave. Un build local sin firmar acepta cualquier app por OTA: sirve para probar en la mesa, no para una placa que reciba actualizaciones del VPS.
 
 ## Conectar la capa BLE de Claude Desktop
 
