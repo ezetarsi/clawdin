@@ -18,5 +18,8 @@ numpy==2.5.3
 pedalboard==0.9.24
 PyYAML==6.0.3
 
+# Piezas impresas (design/3d): sólidos y booleanas para los tests de la suite cad
+manifold3d==3.5.4
+
 # Compilador de C++ para el motor de caras y el firmware en la PC (zig c++)
 ziglang==0.16.0

@@ -52,8 +52,9 @@ jobs:
           .venv/bin/python -m pip install --upgrade pip
           .venv/bin/python -m pip install -r tools/ci/requirements-dev.txt
 
-      # Las ocho suites, también tools/ci/tests (suite "ci") y studio/test (suite "studio").
-      - name: Correr todas las suites (server, mockup, face, fw-host, fw-esp, fw-install, studio, ci)
+      # Todas las suites, también tools/ci/tests (suite "ci"), studio/test (suite "studio")
+      # y design/3d/tests (suite "cad", con manifold3d de requirements-dev.txt).
+      - name: Correr todas las suites (server, mockup, face, fw-host, fw-esp, fw-install, studio, ci, cad)
         run: .venv/bin/python tools/run_tests.py
 
       - name: Subir los logs de los tests
