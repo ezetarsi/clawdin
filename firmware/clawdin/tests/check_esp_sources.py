@@ -69,6 +69,7 @@ uint32_t esp_get_free_heap_size(void);
 void* heap_caps_malloc(size_t size, uint32_t caps);
 void heap_caps_free(void* ptr);
 size_t heap_caps_get_free_size(uint32_t caps);
+size_t heap_caps_get_largest_free_block(uint32_t caps);
 """,
     "esp_random.h": """#pragma once
 #include <stdint.h>
@@ -112,6 +113,8 @@ void vTaskDelete(TaskHandle_t task);
 TickType_t xTaskGetTickCount(void);
 BaseType_t xTaskDelayUntil(TickType_t* previous_wake, TickType_t increment);
 void vTaskDelay(TickType_t ticks);
+TaskHandle_t xTaskGetHandle(const char* name);
+UBaseType_t uxTaskGetStackHighWaterMark(TaskHandle_t task);
 """,
     "freertos/semphr.h": """#pragma once
 #include "FreeRTOS.h"
@@ -427,7 +430,12 @@ extern "C" {
 #define BLE_HS_ENOMEM 6
 #define BLE_ATT_ERR_INSUFFICIENT_AUTHEN 0x05
 #define BLE_ATT_ERR_UNLIKELY 0x0e
+#define BLE_ATT_ERR_INSUFFICIENT_RES 0x11
 struct os_mbuf;
+/* os_mbuf.h: OS_MBUF_PKTLEN lee el header del paquete; acá alcanza con el tipo. */
+uint16_t clawdin_stub_os_mbuf_pktlen(const struct os_mbuf* om);
+#define OS_MBUF_PKTLEN(__om) clawdin_stub_os_mbuf_pktlen(__om)
+int os_mbuf_copydata(const struct os_mbuf* m, int off, int len, void* dst);
 struct os_mbuf* ble_hs_mbuf_from_flat(const void* buf, uint16_t len);
 int ble_hs_mbuf_to_flat(const struct os_mbuf* om, void* flat, uint16_t max_len, uint16_t* out_copy_len);
 /* ble_gatt.h */
@@ -498,6 +506,7 @@ int ble_sm_inject_io(uint16_t conn_handle, struct ble_sm_io* pkey);
 #define BLE_GAP_EVENT_MTU 15
 #define BLE_GAP_EVENT_REPEAT_PAIRING 17
 #define BLE_GAP_REPEAT_PAIRING_RETRY 1
+#define BLE_GAP_REPEAT_PAIRING_IGNORE 2
 #define BLE_GAP_CONN_MODE_UND 2
 #define BLE_GAP_DISC_MODE_GEN 2
 struct ble_gap_sec_state {
@@ -570,6 +579,15 @@ int ble_gap_adv_set_fields(const struct ble_hs_adv_fields* rsp_fields);
 int ble_gap_adv_rsp_set_fields(const struct ble_hs_adv_fields* rsp_fields);
 int ble_gap_terminate(uint16_t conn_handle, uint8_t hci_reason);
 int ble_gap_security_initiate(uint16_t conn_handle);
+struct ble_gap_upd_params {
+    uint16_t itvl_min;
+    uint16_t itvl_max;
+    uint16_t latency;
+    uint16_t supervision_timeout;
+    uint16_t min_ce_len;
+    uint16_t max_ce_len;
+};
+int ble_gap_update_params(uint16_t conn_handle, const struct ble_gap_upd_params* params);
 /* ble_hs_adv.h (los primeros campos, en el mismo orden) */
 #define BLE_HS_ADV_F_DISC_GEN 0x02
 #define BLE_HS_ADV_F_BREDR_UNSUP 0x04

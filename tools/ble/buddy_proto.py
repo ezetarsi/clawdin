@@ -297,3 +297,18 @@ def after_decision_steps() -> list[Step]:
         Step(0.5, command("char_begin", name="bufo", total=1024), "folder push (tiene que dar ok:false)"),
         Step(0.5, command("status"), "status otra vez"),
     ]
+
+
+def burst_turns(count: int, size: int = MAX_TURN_EVENT_BYTES - 96) -> list[dict[str, Any]]:
+    """`count` eventos turn de casi 4 KB cada uno, para mandarlos seguidos y ver
+    si la cola de bytes del aparato aguanta (con tool_use: no son fin de turno)."""
+    events = []
+    for i in range(count):
+        base = turn_event("assistant", [{"type": "text", "text": ""},
+                                        {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}])
+        filler = max(0, size - (len(encode(base)) - 1))
+        event = turn_event("assistant", [{"type": "text", "text": f"{i:04d} " + "x" * max(0, filler - 5)},
+                                         {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}])
+        assert event is not None
+        events.append(event)
+    return events

@@ -205,7 +205,7 @@ Lo que falta para cerrar v1:
 
 ## Tests
 
-`tools/run_tests.ps1` (o `.sh`) corre ocho suites y deja los logs en `build/test-logs/`. En GitHub, `.github/workflows/tests.yml` corre las mismas en Linux en cada push a `main` y en cada pull request, y además valida `docker-compose.yml` y el `Caddyfile` con Docker.
+`tools/run_tests.ps1` (o `.sh`) corre todas las suites y deja los logs en `build/test-logs/`. En GitHub, `.github/workflows/tests.yml` corre las mismas en Linux en cada push a `main` y en cada pull request, y además valida `docker-compose.yml` y el `Caddyfile` con Docker.
 
 | Suite | Qué prueba |
 |---|---|
@@ -217,5 +217,6 @@ Lo que falta para cerrar v1:
 | `fw-install` | El instalador del firmware en una copia de xiaozhi-esp32 y su `scripts/build.py` |
 | `studio` | La página del Studio en Node: cliente de la API, vistas, consola serie con un puerto falso, instalador con un esptool falso, zip, MD5, imágenes de ESP-IDF |
 | `ci` | `tools/ci/tests`: armado de xiaozhi con Clawdin, compilación con un ESP-IDF de mentira, versión y paquete, de la CI al OTA pasando por el Studio, workflows, y lo que se subiría a git |
+| `ble` | La capa BLE con Claude Desktop (`docs/ble.md`): `buddy_sim.py` contra el núcleo del firmware, UUIDs, config de las placas y lugar en la partición |
 
 Lo que no cubren: nada que necesite ESP-IDF de verdad, la placa, Docker, un VPS, GitHub Actions o claves reales.

@@ -715,7 +715,7 @@ void GestureDirector::OnBuddyDisconnected(uint32_t now) {
     has_heartbeat_ = false;
     heartbeat_ = BuddyHeartbeat();
     if (prompt_.open) {
-        ClosePrompt();
+        ClosePrompt(/*remember=*/false);  // not answered: it may come back on reconnect
     }
     UpdateBanner();
     RefreshBase(now);
@@ -772,8 +772,8 @@ void GestureDirector::OpenPrompt(const BuddyPrompt& prompt, uint32_t now) {
     UpdateBanner();
 }
 
-void GestureDirector::ClosePrompt() {
-    if (prompt_.open) {
+void GestureDirector::ClosePrompt(bool remember) {
+    if (prompt_.open && remember) {
         RememberClosed(prompt_.prompt.id);
     }
     prompt_ = PromptState();
@@ -932,7 +932,7 @@ void GestureDirector::Tick(uint32_t now) {
         has_heartbeat_ = false;
         heartbeat_ = BuddyHeartbeat();
         if (prompt_.open) {
-            ClosePrompt();
+            ClosePrompt(/*remember=*/false);
         }
         UpdateBanner();
     }

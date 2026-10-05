@@ -15,8 +15,11 @@ namespace clawdin {
 
 class ClawdinFaceDisplay;
 
-// Prende el BLE. Una sola vez, desde el constructor de la placa, después de
-// crear el display (NVS ya está inicializado en app_main).
+// Prepara el BLE. Una sola vez, desde el constructor de la placa, después de
+// crear el display (NVS ya está inicializado en app_main). Acá sólo se
+// reservan los buffers (PSRAM) y se crea la tarea clawdin_ble: el
+// controlador y NimBLE se prenden después, cuando xiaozhi ya tiene el audio y
+// el WiFi andando (o a los 45 s, si no hay WiFi) y sólo si sobra RAM interna.
 void StartBuddyBle(ClawdinFaceDisplay* display);
 
 }  // namespace clawdin

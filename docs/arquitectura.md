@@ -133,10 +133,11 @@ La capa BLE (`firmware/clawdin/ble`) habla el protocolo "Hardware Buddy" de Clau
 ```
 Claude Desktop ──BLE "Claude Clawdin"──▶ capa BLE ─▶ ClawdinFaceDisplay
    foto completa (si cambia y cada 10 s)   OnBuddyHeartbeat(total, running, waiting, prompt{id, tool, hint})
-   evt turn del asistente sin tool_use     OnBuddyTurnCompleted()      → tarea_lista
+   "completed" en la foto (o evt turn      OnBuddyTurnCompleted()      → tarea_lista
+     del asistente sin tool_use)
    tokens de salida acumulados             OnBuddyTokens(total)        → niveles (50.000 × n), festejos
    evt turn con tool_result is_error       OnBuddyCommandFailed()      → fallo
-   se cortó, o 30 s sin foto               OnBuddyDisconnected()
+   se cortó, o 30 s sin foto               OnBuddyDisconnected()       (si vuelve el mismo permiso, se reabre)
 
 director, con un permiso pendiente (capa "permiso", cara esperando, ícono según la herramienta):
    giro ≥ 180° horario por el anillo  → "approved"     (salvo comando destructivo → en_la_compu, "needs_pc")

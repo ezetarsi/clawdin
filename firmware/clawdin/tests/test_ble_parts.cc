@@ -1,5 +1,5 @@
 // Pruebas de las piezas portables de la capa BLE: JSON, armado de líneas,
-// cola de bytes y el cartel de emparejamiento.
+// cola de bytes, notificaciones partidas y el cartel de emparejamiento.
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -11,6 +11,7 @@
 #include "json_lite.h"
 #include "line_assembler.h"
 #include "mini_test.h"
+#include "notify_chunker.h"
 #include "pairing_overlay.h"
 #include "pixel_font.h"
 
@@ -208,6 +209,29 @@ TEST(ble_json_strings_decode_to_utf8) {
     CHECK_EQ(std::string(raw, raw_len), std::string("\\u00e1"));
 }
 
+TEST(ble_json_del_and_c1_count_as_control_raw_or_escaped) {
+    const char* controls[] = {"\"ls \x7f\"", "\"ls \\u007f\"", "\"ls \xC2\x9B" "2K\"", "\"ls \\u009b\"",
+                              "\"ls \xC2\x85\""};
+    for (const char* text : controls) {
+        json::Value root;
+        CHECK(ParseStr(text, &root));
+        char out[32];
+        json::StringInfo info;
+        CHECK(json::CopyString(root, out, sizeof(out), &info));
+        CHECK(info.has_control);
+    }
+    // Lo de al lado no: U+00A0 (C2 A0), una 'é' (C3 A9).
+    const char* plain[] = {"\"a\xC2\xA0" "b\"", "\"caf\xC3\xA9\"", "\"\\u00a0\""};
+    for (const char* text : plain) {
+        json::Value root;
+        CHECK(ParseStr(text, &root));
+        char out[32];
+        json::StringInfo info;
+        CHECK(json::CopyString(root, out, sizeof(out), &info));
+        CHECK(!info.has_control);
+    }
+}
+
 TEST(ble_json_writer_escapes_and_round_trips) {
     char buf[256];
     json::Writer w(buf, sizeof(buf));
@@ -306,9 +330,13 @@ TEST(ble_byte_ring_is_all_or_nothing_and_wraps) {
     CHECK(!r.Write(data, 40));  // no entra: no escribe nada
     CHECK_EQ(static_cast<int>(r.size()), 40);
     CHECK_EQ(static_cast<int>(r.dropped_bytes()), 40);
+    CHECK(r.has_gap());
     uint8_t got[64];
-    CHECK_EQ(static_cast<int>(r.Read(got, 64)), 40);
+    bool at_gap = false;
+    CHECK_EQ(static_cast<int>(r.Read(got, 64, &at_gap)), 40);
+    CHECK(at_gap);
     CHECK(std::memcmp(got, data, 40) == 0);
+    r.ClearGap();
     // Muchas vueltas.
     uint32_t next_w = 0, next_r = 0;
     bool same = true;
@@ -329,6 +357,148 @@ TEST(ble_byte_ring_is_all_or_nothing_and_wraps) {
     ByteRing empty;
     CHECK(!empty.Write(data, 1));
     CHECK_EQ(static_cast<int>(empty.Read(got, 10)), 0);
+}
+
+TEST(ble_byte_ring_marks_a_gap_and_drops_until_the_consumer_sees_it) {
+    uint8_t storage[64];
+    ByteRing r(storage, sizeof(storage));
+    const uint8_t a[30] = {'a'};
+    const uint8_t b[30] = {'b'};
+    CHECK(r.Write(a, 30));
+    CHECK(r.Write(b, 30));
+    CHECK(!r.Write(a, 30));  // no entra: hueco en 60
+    CHECK_EQ(static_cast<int>(r.gaps()), 1);
+    uint8_t got[64];
+    bool at_gap = true;
+    CHECK_EQ(static_cast<int>(r.Read(got, 10, &at_gap)), 10);
+    CHECK(!at_gap);  // todavía hay bytes antes del hueco
+    // Ya hay lugar, pero mientras el consumidor no vea el hueco no entra nada:
+    // si entrara, quedaría pegado a lo de antes.
+    CHECK(!r.Write(b, 5));
+    CHECK_EQ(static_cast<int>(r.dropped_bytes()), 35);
+    CHECK_EQ(static_cast<int>(r.Read(got, 64, &at_gap)), 50);
+    CHECK(at_gap);
+    CHECK_EQ(static_cast<int>(r.Read(got, 64, &at_gap)), 0);
+    CHECK(at_gap);  // sigue avisando hasta ClearGap
+    r.ClearGap();
+    CHECK(r.Write(b, 5));
+    CHECK_EQ(static_cast<int>(r.Read(got, 64, &at_gap)), 5);
+    CHECK(!at_gap);
+    // MarkLost (no se pudo copiar el mbuf) deja el mismo hueco, una sola vez.
+    r.MarkLost(7);
+    r.MarkLost(3);
+    CHECK_EQ(static_cast<int>(r.gaps()), 2);
+    CHECK(!r.Write(a, 1));
+    CHECK_EQ(static_cast<int>(r.Read(got, 64, &at_gap)), 0);
+    CHECK(at_gap);
+    r.Clear();  // desconexión: también se va el hueco
+    CHECK(!r.has_gap());
+    CHECK(r.Write(a, 1));
+}
+
+TEST(ble_lines_discard_current_line_after_a_gap) {
+    char buf[64];
+    LineAssembler a(buf, sizeof(buf));
+    Lines out;
+    FeedStr(&a, "{\"hint\":\"git status && ", 1000, &out);
+    a.DiscardCurrentLine();
+    // Lo que sigue después del hueco cierra un JSON válido si se pegara.
+    FeedStr(&a, "echo listo\"}\n{\"ok\":1}\n", 1000, &out);
+    CHECK_EQ(static_cast<int>(out.got.size()), 1);
+    CHECK_EQ(out.got.empty() ? std::string() : out.got[0], std::string("{\"ok\":1}"));
+    CHECK_EQ(static_cast<int>(a.lines_dropped_gap()), 1);
+    // Un hueco justo entre líneas también tira la siguiente (no se sabe si
+    // empezó en el pedazo perdido).
+    a.DiscardCurrentLine();
+    FeedStr(&a, "\"b\":2}\n{\"c\":3}\n", 1000, &out);
+    CHECK_EQ(out.got.back(), std::string("{\"c\":3}"));
+    CHECK_EQ(static_cast<int>(out.got.size()), 2);
+}
+
+// ---------------------------------------------------------------------------
+// Notificaciones partidas
+
+namespace {
+
+// La PC: junta bytes hasta el '\n' y se queda con las líneas que son JSON.
+struct PcReader {
+    std::string partial;
+    std::vector<std::string> valid;
+    int invalid = 0;
+    int fail_at = -1;  // número de pedazo que falla (-1: ninguno)
+    int calls = 0;
+    std::vector<size_t> sizes;
+
+    static bool Chunk(void* user, const char* data, size_t n) {
+        auto* self = static_cast<PcReader*>(user);
+        const int call = self->calls++;
+        if (call == self->fail_at) return false;
+        self->sizes.push_back(n);
+        for (size_t i = 0; i < n; i++) {
+            if (data[i] == '\n') {
+                if (!self->partial.empty()) {
+                    if (Valid(self->partial)) {
+                        self->valid.push_back(self->partial);
+                    } else {
+                        self->invalid++;
+                    }
+                }
+                self->partial.clear();
+            } else {
+                self->partial.push_back(data[i]);
+            }
+        }
+        return true;
+    }
+};
+
+}  // namespace
+
+TEST(ble_notify_chunker_splits_at_the_mtu) {
+    NotifyChunker c;
+    PcReader pc;
+    const std::string line = "{\"ack\":\"status\",\"ok\":true,\"n\":0,\"data\":{\"name\":\"" + std::string(100, 'x') +
+                             "\"}}\n";
+    CHECK(c.Send(line.data(), line.size(), 20, PcReader::Chunk, &pc));
+    for (size_t n : pc.sizes) CHECK(n <= 20);
+    CHECK_EQ(static_cast<int>(pc.valid.size()), 1);
+    CHECK(!c.broken());
+    CHECK(!c.Send(line.data(), line.size(), 0, PcReader::Chunk, &pc));
+}
+
+TEST(ble_notify_chunker_resyncs_after_a_cut_line) {
+    NotifyChunker c;
+    PcReader pc;
+    const std::string status = "{\"ack\":\"status\",\"ok\":true,\"n\":0,\"data\":{\"name\":\"Clawdin\"}}\n";
+    const std::string decision = "{\"cmd\":\"permission\",\"id\":\"req_1\",\"decision\":\"once\"}\n";
+    pc.fail_at = 2;  // salen 40 bytes del status y después NimBLE no puede más
+    CHECK(!c.Send(status.data(), status.size(), 20, PcReader::Chunk, &pc));
+    CHECK(c.broken());
+    // La decisión no se pega a la media línea: primero sale un "\n" suelto.
+    CHECK(c.Send(decision.data(), decision.size(), 20, PcReader::Chunk, &pc));
+    CHECK(!c.broken());
+    CHECK_EQ(static_cast<int>(c.resyncs()), 1);
+    CHECK_EQ(pc.invalid, 1);  // la media línea, descartada
+    CHECK_EQ(static_cast<int>(pc.valid.size()), 1);
+    CHECK_EQ(pc.valid.empty() ? std::string() : pc.valid[0] + "\n", decision);
+    // Si falla el primer pedazo no quedó nada a medias: no hace falta el "\n".
+    PcReader pc2;
+    pc2.fail_at = 0;
+    NotifyChunker c2;
+    CHECK(!c2.Send(decision.data(), decision.size(), 20, PcReader::Chunk, &pc2));
+    CHECK(!c2.broken());
+    // Si ni el "\n" sale, la línea nueva tampoco (y sigue rota).
+    NotifyChunker c3;
+    PcReader pc3;
+    pc3.fail_at = 1;
+    CHECK(!c3.Send(status.data(), status.size(), 20, PcReader::Chunk, &pc3));
+    pc3.fail_at = 2;  // el "\n" de la próxima
+    CHECK(!c3.Send(decision.data(), decision.size(), 20, PcReader::Chunk, &pc3));
+    CHECK(c3.broken());
+    CHECK(pc3.valid.empty());
+    // Una conexión nueva empieza limpia.
+    c3.Reset();
+    CHECK(!c3.broken());
 }
 
 // ---------------------------------------------------------------------------

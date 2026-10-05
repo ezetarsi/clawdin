@@ -14,6 +14,13 @@ void LineAssembler::Reset() {
     if (cap_ > 0) buf_[0] = '\0';
 }
 
+void LineAssembler::DiscardCurrentLine() {
+    dropped_gap_++;
+    len_ = 0;
+    discarding_ = true;
+    if (cap_ > 0) buf_[0] = '\0';
+}
+
 void LineAssembler::Feed(const uint8_t* data, size_t n, uint32_t now_ms, LineFn fn, void* user) {
     if (data == nullptr || n == 0) return;
     // Un pedazo viejo a medias no se pega con lo nuevo.

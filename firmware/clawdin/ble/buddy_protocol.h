@@ -8,9 +8,12 @@
 //
 // Qué entiende (ver docs/ble.md y REFERENCE.md de claude-desktop-buddy):
 //   - foto del estado (total, running, waiting, tokens, prompt{id, tool, hint})
-//       -> OnHeartbeat (un BuddyHeartbeat del director) y OnTokens
-//   - {"evt":"turn", ...}  -> OnTurnCompleted cuando el asistente terminó (sin
-//       tool_use), OnCommandFailed si un tool_result vino con is_error
+//       -> OnHeartbeat (un BuddyHeartbeat del director) y OnTokens; con
+//       "completed": true (como lo lee el firmware de referencia) ->
+//       OnTurnCompleted, una vez por flanco
+//   - {"evt":"turn", ...}  -> OnCommandFailed si un tool_result vino con
+//       is_error; OnTurnCompleted cuando el asistente terminó (sin tool_use),
+//       sólo mientras la PC no mande "completed" en las fotos
 //   - {"time":[epoch, tz]} -> la hora, sólo si el reloj todavía no está en hora
 //   - {"cmd": ...}         -> siempre con ack: status, name, owner, unpair;
 //       el folder push (char_begin, file, chunk...) y lo desconocido, ok:false
@@ -25,9 +28,11 @@
 // enlace no está cifrado, no se manda nada.
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
+#include "byte_ring.h"
 #include "gesture_director.h"
 #include "json_lite.h"
 #include "line_assembler.h"
@@ -50,7 +55,10 @@ struct BuddyStatus {
     bool has_usb = false;
     bool usb = false;
     uint32_t uptime_s = 0;
-    uint32_t heap_free = 0;
+    uint32_t heap_free = 0;      // RAM interna libre (la que escasea)
+    uint32_t heap_psram = 0;     // PSRAM libre (0: no se informa)
+    uint32_t stack_ble = 0;      // lo mínimo que le sobró a la pila de clawdin_ble (0: no se informa)
+    uint32_t stack_host = 0;     // y a la del host de NimBLE
     int level = -1;  // -1: no se informa
 };
 
@@ -115,6 +123,7 @@ struct BuddyCounters {
     uint32_t unknown_commands = 0;
     uint32_t bytes_without_encryption = 0;
     uint32_t link_lost = 0;
+    uint32_t rx_gaps = 0;        // pedazos perdidos en la cola: línea descartada
 };
 
 class BuddyLink {
@@ -137,6 +146,14 @@ public:
 
     // ---- datos
     void Feed(const uint8_t* data, size_t n, uint32_t now_ms);
+    // Se perdió un pedazo en el camino: la línea a medias se tira entera
+    // (y lo que siga hasta el próximo '\n').
+    void DropPartialLine();
+    // Lo que hace la tarea clawdin_ble con la cola de NimBLE: lee hasta
+    // vaciarla, mirando `secure` después de cada lectura (la tarea de NimBLE
+    // lo prende antes de escribir los bytes), y si encuentra un hueco descarta
+    // la línea cortada antes de seguir.
+    void DrainRing(ByteRing* ring, const std::atomic<bool>* secure, uint32_t now_ms);
     void Tick(uint32_t now_ms);
 
     // La decisión del director (ApprovalOutcomeName: "approved", "denied",
@@ -158,7 +175,10 @@ private:
         bool open = false;
         char raw_id[kRawIdMax] = {};  // tal como vino (escapado), para devolverlo
         size_t raw_len = 0;
-        uint64_t raw_hash = 0;  // para reconocer el mismo id aunque no entre
+        // El id ya decodificado (hash y largo): el mismo id escrito con otros
+        // escapes es el mismo permiso, y sigue destructivo si lo fue.
+        uint64_t id_key = 0;
+        size_t id_key_len = 0;
         bool echoable = false;
         char director_id[kPromptIdMax] = {};
         BuddyPrompt prompt;
@@ -166,6 +186,9 @@ private:
         bool answered = false;
     };
 
+    static const Pending& EmptyPending();
+    void RememberDestructive(uint64_t key, size_t len);
+    bool WasDestructive(uint64_t key, size_t len) const;
     static void OnLineThunk(void* user, const char* line, size_t len);
     void HandleLine(const char* line, size_t len, uint32_t now_ms);
     void HandleCommand(const json::Value& root, const json::Value& cmd);
@@ -195,6 +218,16 @@ private:
     Pending pending_;
     bool has_last_deny_ = false;
     uint32_t last_deny_ms_ = 0;
+    // "completed" en la foto: si la PC lo manda, manda él (no la regla del
+    // evento turn). last_completed_ para avisar sólo en el flanco.
+    bool completed_field_seen_ = false;
+    bool last_completed_ = false;
+    // Ids (decodificados) que fueron destructivos: sobreviven a los cortes,
+    // así un permiso que vuelve tras reconectar sigue yendo a la compu.
+    static constexpr int kDestructiveIds = 8;
+    uint64_t destructive_keys_[kDestructiveIds] = {};
+    size_t destructive_lens_[kDestructiveIds] = {};
+    int destructive_next_ = 0;
 
     BuddyStats stats_;
     BuddyCounters counters_;

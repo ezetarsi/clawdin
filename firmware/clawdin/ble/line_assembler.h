@@ -10,6 +10,9 @@
 //   - Si una línea quedó a medias más de `stale_ms` sin que llegue nada
 //     (por ejemplo, la conexión anterior se cortó en el medio), lo que había
 //     se tira antes de seguir.
+//   - DiscardCurrentLine(): se perdió un pedazo en el camino (ByteRing con
+//     hueco). Lo que había se tira y se sigue tirando hasta el próximo '\n':
+//     pegar lo de antes con lo de después podría armar otra línea válida.
 #pragma once
 
 #include <cstddef>
@@ -28,6 +31,7 @@ public:
     // Entrega cada línea completa a `fn` (terminada en cero, sin el '\n').
     void Feed(const uint8_t* data, size_t n, uint32_t now_ms, LineFn fn, void* user);
     void Reset();
+    void DiscardCurrentLine();
 
     size_t pending() const { return len_; }
     bool discarding() const { return discarding_; }
@@ -35,6 +39,7 @@ public:
     uint32_t lines_delivered() const { return delivered_; }
     uint32_t lines_dropped_too_long() const { return dropped_long_; }
     uint32_t partial_lines_dropped_stale() const { return dropped_stale_; }
+    uint32_t lines_dropped_gap() const { return dropped_gap_; }
 
 private:
     char* buf_;
@@ -47,6 +52,7 @@ private:
     uint32_t delivered_ = 0;
     uint32_t dropped_long_ = 0;
     uint32_t dropped_stale_ = 0;
+    uint32_t dropped_gap_ = 0;
 };
 
 }  // namespace clawdin

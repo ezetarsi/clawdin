@@ -136,3 +136,21 @@ def test_sim_help_works_without_bleak():
                           text=True, encoding="utf-8", timeout=60)
     assert proc.returncode == 0
     assert "Claude Clawdin" in proc.stdout and "--hint" in proc.stdout
+
+
+def test_sim_flags_for_write_without_response_and_bursts():
+    args = buddy_sim.parse_args(["--no-response", "--burst", "3"])
+    assert args.no_response and args.burst == 3
+    default = buddy_sim.parse_args([])
+    assert not default.no_response and default.burst == 0
+
+
+def test_burst_turns_are_big_but_under_the_4kb_limit_and_not_end_of_turn():
+    events = bp.burst_turns(3)
+    assert len(events) == 3
+    for event in events:
+        size = len(bp.encode(event)) - 1
+        assert bp.MAX_TURN_EVENT_BYTES - 200 < size <= bp.MAX_TURN_EVENT_BYTES
+        assert event["role"] == "assistant"
+        assert any(block["type"] == "tool_use" for block in event["content"])
+    assert len({json.dumps(e) for e in events}) == 3

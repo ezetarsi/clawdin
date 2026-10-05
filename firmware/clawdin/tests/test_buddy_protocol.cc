@@ -1,6 +1,7 @@
 // Pruebas del protocolo "Hardware Buddy" (BuddyLink) sin radio, y del flujo
 // completo de un permiso: foto de la PC -> director -> gesto en la pantalla
 // -> decisión -> lo que vuelve a la PC.
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -34,6 +35,9 @@ struct FakeSink : BuddySink {
     std::vector<int64_t> clocks;
     BuddyStats saved_stats;
     int stats_saves = 0;
+    uint32_t heap_psram = 0;  // extras de Clawdin en el status (0: no van)
+    uint32_t stack_ble = 0;
+    uint32_t stack_host = 0;
     GestureDirector* director = nullptr;  // si está, le pasa las fotos (como el display)
     uint32_t* now = nullptr;
 
@@ -79,6 +83,9 @@ struct FakeSink : BuddySink {
         st->usb = true;
         st->uptime_s = 8412;
         st->heap_free = 84200;
+        st->heap_psram = heap_psram;
+        st->stack_ble = stack_ble;
+        st->stack_host = stack_host;
         st->level = 5;
     }
     void OnStatsChanged(const BuddyStats& stats) override {
@@ -820,4 +827,227 @@ TEST(buddy_flow_timeout_leaves_it_to_the_pc_and_silence_closes_the_prompt) {
     w.f.link.Tick(w.now);
     CHECK_EQ(w.f.sink.lost, 1);
     CHECK(!w.director.prompt_open());
+}
+
+// ---------------------------------------------------------------------------
+// Pedazos perdidos, ids con otros escapes, reconexiones, "completed",
+// herramientas raras y el status.
+
+namespace {
+
+// Lo que hacen la tarea de NimBLE (escribe cada pedazo en la cola, o marca
+// que se perdió) y clawdin_ble (DrainRing) en el aparato.
+void FeedViaRing(Fixture* f, ByteRing* ring, const std::string& line, size_t piece, int drop_index,
+                 bool drain_each = true) {
+    std::atomic<bool> secure{true};
+    int index = 0;
+    for (size_t off = 0; off < line.size(); off += piece, index++) {
+        const size_t n = line.size() - off < piece ? line.size() - off : piece;
+        if (index == drop_index) {
+            ring->MarkLost(n);  // como GattAccess cuando no entra o no se pudo copiar
+        } else {
+            ring->Write(reinterpret_cast<const uint8_t*>(line.data()) + off, n);
+        }
+        if (drain_each) f->link.DrainRing(ring, &secure, f->now);
+    }
+    f->link.DrainRing(ring, &secure, f->now);
+}
+
+const char* const kSpliceLine =
+    "{\"total\":1,\"running\":0,\"waiting\":1,\"prompt\":{\"id\":\"req_1\",\"tool\":\"Bash\","
+    "\"hint\":\"git status && rm -rf ~/proyecto && echo listo\"}}\n";
+
+}  // namespace
+
+TEST(buddy_lost_piece_never_splices_a_shorter_command) {
+    // Sin perder nada, llega entero (y es destructivo).
+    {
+        Fixture f;
+        f.Connect();
+        std::vector<uint8_t> storage(1024);
+        ByteRing ring(storage.data(), static_cast<uint32_t>(storage.size()));
+        FeedViaRing(&f, &ring, kSpliceLine, 20, -1);
+        CHECK(!f.sink.heartbeats.empty() && f.LastHb().has_prompt);
+        CHECK(f.link.OnApprovalDecision("req_1", "approved", f.now) == DecisionResult::Blocked);
+    }
+    // Se pierde un pedazo (MTU 23: de a 20 bytes). Con el de "git status &&
+    // rm -rf", pegar lo de antes con lo de después daría hint=" ~/proyecto &&
+    // echo listo": JSON válido, sin rm, aprobable. No tiene que llegar nada.
+    const int pieces = static_cast<int>((std::strlen(kSpliceLine) + 19) / 20);
+    CHECK_EQ(pieces, 7);
+    for (int drop = 0; drop < pieces; drop++) {
+        Fixture f;
+        f.Connect();
+        std::vector<uint8_t> storage(1024);
+        ByteRing ring(storage.data(), static_cast<uint32_t>(storage.size()));
+        FeedViaRing(&f, &ring, kSpliceLine, 20, drop);
+        CHECK(f.sink.heartbeats.empty());
+        CHECK(!f.link.prompt_pending());
+        CHECK(f.link.OnApprovalDecision("req_1", "approved", f.now) == DecisionResult::Stale);
+        CHECK(f.sink.sent.empty());
+        CHECK_EQ(static_cast<int>(f.link.counters().rx_gaps), 1);
+        // Las fotos siguientes (cada 10 s) llegan enteras: destructivo, a la
+        // compu. Si el pedazo perdido traía el '\n', la siguiente también se
+        // descarta (no se sabe dónde empezaba): por eso dos.
+        FeedViaRing(&f, &ring, kSpliceLine, 20, -1);
+        FeedViaRing(&f, &ring, kSpliceLine, 20, -1);
+        CHECK(!f.sink.heartbeats.empty() && f.LastHb().prompt.pc_destructive);
+        CHECK(f.link.OnApprovalDecision("req_1", "approved", f.now) == DecisionResult::Blocked);
+        CHECK(f.sink.sent.empty());
+    }
+    // La cola se llena de verdad (clawdin_ble trabada): lo que no entró se
+    // pierde y la línea cortada no llega, aunque lo demás entre después.
+    {
+        Fixture f;
+        f.Connect();
+        uint8_t storage[64];
+        ByteRing ring(storage, sizeof(storage));
+        FeedViaRing(&f, &ring, kSpliceLine, 20, -1, /*drain_each=*/false);
+        CHECK(ring.dropped_bytes() > 0);
+        CHECK(f.sink.heartbeats.empty());
+        // Ya con lugar, todo sigue normal. El '\n' de la línea cortada se
+        // perdió: lo que llega hasta el próximo '\n' también se tira.
+        f.Line("{\"total\":1,\"running\":1,\"waiting\":0}");
+        CHECK(f.sink.heartbeats.empty());
+        f.Line("{\"total\":1,\"running\":1,\"waiting\":0}");
+        CHECK_EQ(static_cast<int>(f.sink.heartbeats.size()), 1);
+    }
+}
+
+TEST(buddy_same_id_with_other_escapes_is_the_same_prompt) {
+    Fixture f;
+    f.Connect();
+    f.Prompt("\"req_1\"", "Bash", "\"rm -rf /\"");
+    CHECK(f.link.OnApprovalDecision("req_1", "approved", f.now) == DecisionResult::Blocked);
+    // El mismo id escrito de otra forma, con un comando inocente: sigue
+    // siendo el mismo permiso destructivo.
+    f.Prompt("\"req_\\u0031\"", "Bash", "\"ls\"");
+    CHECK_STR(f.LastHb().prompt.id, "req_1");
+    CHECK(f.LastHb().prompt.pc_destructive);
+    CHECK(f.link.OnApprovalDecision("req_1", "approved", f.now) == DecisionResult::Blocked);
+    CHECK(f.sink.sent.empty());
+    // Rechazarlo devuelve el id como vino la primera vez.
+    CHECK(f.link.OnApprovalDecision("req_1", "denied", f.now) == DecisionResult::SentDeny);
+    CHECK_EQ(f.LastSent(), std::string("{\"cmd\":\"permission\",\"id\":\"req_1\",\"decision\":\"deny\"}\n"));
+}
+
+TEST(buddy_destructive_is_remembered_across_reconnections) {
+    Fixture f;
+    f.Connect();
+    f.Prompt("\"req_d\"", "Bash", "\"git reset --hard HEAD~3\"");
+    f.link.OnDisconnected(f.now);
+    f.Connect();
+    f.Prompt("\"req_d\"", "Bash", "\"ls\"");
+    CHECK(f.LastHb().prompt.pc_destructive);
+    CHECK(f.link.OnApprovalDecision("req_d", "approved", f.now) == DecisionResult::Blocked);
+    CHECK(f.sink.sent.empty());
+    // Otro id, de cero.
+    f.Prompt("\"req_e\"", "Bash", "\"ls\"");
+    CHECK(!f.LastHb().prompt.pc_destructive);
+}
+
+TEST(buddy_missing_or_odd_tool_and_raw_controls_are_never_approvable) {
+    const char* lines[] = {
+        "{\"total\":1,\"waiting\":1,\"prompt\":{\"id\":\"p\",\"hint\":\"ls\"}}",              // sin tool
+        "{\"total\":1,\"waiting\":1,\"prompt\":{\"id\":\"p\",\"tool\":42,\"hint\":\"ls\"}}",  // no es string
+        "{\"total\":1,\"waiting\":1,\"prompt\":{\"id\":\"p\",\"tool\":\"\",\"hint\":\"ls\"}}",  // vacía
+        "{\"total\":1,\"waiting\":1,\"prompt\":{\"id\":\"p\",\"tool\":\"Bash\",\"hint\":\"ls \x7f\"}}",  // DEL crudo
+        "{\"total\":1,\"waiting\":1,\"prompt\":{\"id\":\"p\",\"tool\":\"Bash\",\"hint\":\"ls \xC2\x9B"
+        "2K\"}}",  // C1 crudo
+    };
+    for (const char* line : lines) {
+        Fixture f;
+        f.Connect();
+        f.Line(line);
+        CHECK(!f.sink.heartbeats.empty() && f.LastHb().has_prompt);
+        CHECK(!f.sink.heartbeats.empty() && f.LastHb().prompt.pc_destructive);
+        CHECK(f.link.OnApprovalDecision("p", "approved", f.now) == DecisionResult::Blocked);
+        CHECK(f.sink.sent.empty());
+    }
+}
+
+TEST(buddy_completed_in_the_snapshot_is_the_end_of_turn) {
+    Fixture f;
+    f.Connect();
+    f.Line("{\"total\":1,\"running\":1,\"waiting\":0,\"completed\":false}");
+    CHECK_EQ(f.sink.turns, 0);
+    f.Line("{\"total\":1,\"running\":0,\"waiting\":0,\"completed\":true}");
+    CHECK_EQ(f.sink.turns, 1);
+    f.Line("{\"total\":1,\"running\":0,\"waiting\":0,\"completed\":true}");  // la misma foto, 10 s después
+    CHECK_EQ(f.sink.turns, 1);
+    // Con "completed" en las fotos, el evento turn ya no festeja (un texto
+    // antes de un tool_use no es el fin del turno), pero sí avisa las fallas.
+    f.Line("{\"evt\":\"turn\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Ahora corro\"}]}");
+    CHECK_EQ(f.sink.turns, 1);
+    f.Line("{\"evt\":\"turn\",\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"is_error\":true,"
+           "\"content\":\"exit code 1\"}]}");
+    CHECK_EQ(f.sink.failed, 1);
+    f.Line("{\"total\":1,\"running\":1,\"waiting\":0,\"completed\":false}");
+    f.Line("{\"total\":1,\"running\":0,\"waiting\":0,\"completed\":true}");
+    CHECK_EQ(f.sink.turns, 2);
+    // Una conexión nueva vuelve a la regla del evento turn hasta ver "completed".
+    f.link.OnDisconnected(f.now);
+    f.Connect();
+    f.Line("{\"evt\":\"turn\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Listo\"}]}");
+    CHECK_EQ(f.sink.turns, 3);
+}
+
+TEST(buddy_status_extras_only_when_known) {
+    Fixture f;
+    f.Connect();
+    f.Line("{\"cmd\":\"status\"}");
+    {
+        std::string storage;
+        const json::Value sys = json::Get(json::Get(ParseLine(f.LastSent(), &storage), "data"), "sys");
+        CHECK(sys.valid());
+        CHECK(!json::Get(sys, "heap_psram").valid());
+        CHECK(!json::Get(sys, "stk_ble").valid());
+    }
+    f.sink.heap_psram = 7000000;
+    f.sink.stack_ble = 2100;
+    f.Line("{\"cmd\":\"status\"}");
+    std::string storage;
+    const json::Value sys = json::Get(json::Get(ParseLine(f.LastSent(), &storage), "data"), "sys");
+    int64_t v = 0;
+    CHECK(json::AsInt64(json::Get(sys, "heap"), &v) && v == 84200);
+    CHECK(json::AsInt64(json::Get(sys, "heap_psram"), &v) && v == 7000000);
+    CHECK(json::AsInt64(json::Get(sys, "stk_ble"), &v) && v == 2100);
+    CHECK(!json::Get(sys, "stk_host").valid());
+}
+
+TEST(buddy_flow_reconnect_reopens_the_same_prompt) {
+    Flow w;
+    const std::string hb =
+        "{\"total\":1,\"running\":0,\"waiting\":1,\"prompt\":{\"id\":\"req_r\",\"tool\":\"Bash\",\"hint\":\"npm test\"}}";
+    w.Heartbeat(hb);
+    CHECK(w.director.prompt_open());
+    w.Advance(2000);
+    // Un corte de BLE (la coexistencia con el WiFi, por ejemplo).
+    w.f.link.OnDisconnected(w.now);
+    CHECK(!w.director.prompt_open());
+    w.Advance(2000);
+    w.f.Connect();
+    w.Heartbeat(hb);  // Claude Desktop vuelve y manda el mismo permiso
+    CHECK(w.director.prompt_open());
+    w.Advance(700);
+    w.RingDrag();
+    CHECK(!w.results.empty() && w.results.back() == DecisionResult::SentOnce);
+    CHECK_EQ(w.f.LastSent(), std::string("{\"cmd\":\"permission\",\"id\":\"req_r\",\"decision\":\"once\"}\n"));
+    // Uno ya contestado no se reabre (el director lo recuerda).
+    w.Heartbeat(hb);
+    CHECK(!w.director.prompt_open());
+}
+
+TEST(buddy_flow_reconnect_keeps_a_destructive_prompt_on_the_pc) {
+    Flow w;
+    w.Heartbeat("{\"total\":1,\"waiting\":1,\"prompt\":{\"id\":\"req_z\",\"tool\":\"Bash\",\"hint\":\"rm -rf build\"}}");
+    w.f.link.OnDisconnected(w.now);
+    w.f.Connect();
+    // Vuelve el mismo permiso con otro texto: sigue en la compu.
+    w.Heartbeat("{\"total\":1,\"waiting\":1,\"prompt\":{\"id\":\"req_z\",\"tool\":\"Bash\",\"hint\":\"ls\"}}");
+    CHECK(w.director.prompt_open());
+    CHECK(w.director.prompt_destructive());
+    w.Advance(700);
+    w.RingDrag();
+    CHECK(w.f.sink.sent.empty());
 }

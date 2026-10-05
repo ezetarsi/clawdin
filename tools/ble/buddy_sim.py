@@ -4,6 +4,7 @@
     python tools/ble/buddy_sim.py --hint "rm -rf build" # un permiso destructivo
     python tools/ble/buddy_sim.py --scan                # sólo lista lo que ve
     python tools/ble/buddy_sim.py --unpair              # le pide a Clawdin que borre los bonds
+    python tools/ble/buddy_sim.py --no-response --burst 5 # sin respuesta y 5 turn de 4 KB seguidos
 
 Qué hace (lo mismo que Claude Desktop, ver docs/ble.md):
   1. Busca un aparato que se llame "Claude Clawdin" (o --name) y anuncie el
@@ -73,15 +74,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--owner", default="Ezequiel", help="nombre del dueño que se manda")
     parser.add_argument("--no-time", action="store_true", help="no mandar la hora")
     parser.add_argument("--unpair", action="store_true", help="mandar unpair (borra los bonds) y salir")
+    parser.add_argument("--no-response", action="store_true",
+                        help="escribir sin respuesta (write without response), como puede hacer Claude Desktop: "
+                             "si el aparato pierde algo, la PC no se entera")
+    parser.add_argument("--burst", type=int, default=0, metavar="N",
+                        help="después del permiso, mandar N eventos turn de casi 4 KB seguidos (para ver si la "
+                             "cola del aparato aguanta; mirá 'Cola de BLE llena' en su log)")
     return parser.parse_args(argv)
 
 
 class Session:
     """La conexión con Clawdin: escribe líneas partidas al MTU y junta las respuestas."""
 
-    def __init__(self, client, mtu: int):
+    def __init__(self, client, mtu: int, response: bool = True):
         self.client = client
         self.mtu = mtu
+        self.response = response
         self.reader = bp.LineReader()
         self.replies: list[bp.Reply] = []
         self.changed = asyncio.Event()
@@ -96,7 +104,7 @@ class Session:
     async def send(self, message: dict) -> None:
         payload = bp.encode(message)
         for piece in bp.chunks(payload, self.mtu):
-            await self.client.write_gatt_char(bp.NUS_RX, piece, response=True)
+            await self.client.write_gatt_char(bp.NUS_RX, piece, response=self.response)
 
     async def wait_for(self, predicate, timeout: float):
         deadline = time.monotonic() + timeout
@@ -160,7 +168,7 @@ async def run(bleak, args) -> int:
     async with bleak.BleakClient(target) as client:
         mtu = getattr(client, "mtu_size", bp.DEFAULT_MTU) or bp.DEFAULT_MTU
         print(f"Conectado (MTU {mtu}). Si es la primera vez, el sistema te pide la clave que muestra Clawdin.")
-        session = Session(client, mtu)
+        session = Session(client, mtu, response=not args.no_response)
         await client.start_notify(bp.NUS_TX, session.on_notify)
 
         if args.unpair:
@@ -175,6 +183,11 @@ async def run(bleak, args) -> int:
             await asyncio.sleep(step.delay_s)
             print(f"-> {step.note}")
             await session.send(step.message)
+        if args.burst > 0:
+            print(f"-> {args.burst} eventos turn de casi 4 KB seguidos"
+                  f" ({'sin' if args.no_response else 'con'} respuesta)")
+            for event in bp.burst_turns(args.burst):
+                await session.send(event)
 
         print(f"Esperando la decisión en el aparato ({args.wait:.0f} s): girá el dedo por el borde para "
               "aprobar o deslizá hacia abajo para rechazar.")

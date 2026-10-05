@@ -20,8 +20,11 @@ XIAOZHI = REPO / "third_party" / "xiaozhi-esp32"
 
 # Lo que hoy pesa la app de Clawdin (build de GitHub Actions con ESP-IDF 6.1,
 # antes del BLE) y lo que se le reserva a NimBLE (sólo periférico, SC, sin
-# legacy) más la coexistencia con el WiFi. Es una cota para no quedarse sin
-# lugar: el número de verdad sale del primer build (ver docs/ble.md).
+# legacy) más la coexistencia con el WiFi. OJO: son constantes, no se mide
+# nada; es sólo una cota para no quedarse sin lugar. El número de verdad sale
+# del build de GitHub Actions de esta rama, que hay que correr antes de
+# mergear (docs/ble.md, "Antes de mergear"); cuando exista, poné acá ese
+# tamaño en vez de la suma.
 APP_BYTES_BEFORE_BLE = 2_494_464
 BLE_BUDGET_BYTES = 600 * 1024
 
@@ -34,6 +37,13 @@ REQUIRED_SDKCONFIG = {
     "CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y",
     "CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y",
     "CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y",
+    # Una publicidad y una conexión: cada instancia de más son 828 bytes de
+    # RAM interna del controlador.
+    "CONFIG_BT_CTRL_BLE_MAX_ACT=2",
+    # Coexistencia en el S3: el Bluetooth en el otro núcleo que el WiFi y
+    # audio_input (núcleo 0), como recomienda la guía de ESP-IDF.
+    "CONFIG_BT_CTRL_PINNED_TO_CORE_1=y",
+    "CONFIG_BT_NIMBLE_PINNED_TO_CORE_1=y",
 }
 DEFAULT_ON = {"CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y"}  # ya viene así en ESP-IDF
 
@@ -107,6 +117,24 @@ def test_the_app_still_fits_in_the_ota_partition():
     assert sizes["ota_0"] == sizes["ota_1"] == 0x3F0000
     margin = sizes["ota_0"] - (APP_BYTES_BEFORE_BLE + BLE_BUDGET_BYTES)
     assert margin > 512 * 1024, margin
+
+
+def test_the_glue_waits_for_ram_and_keeps_bonds_safe():
+    source = (BLE_SRC / "buddy_ble.cc").read_text(encoding="utf-8")
+    start = source[source.index("void BuddyBleService::Start("):source.index("void BuddyBleService::WaitAndStartStack(")]
+    # El constructor de la placa no prende el controlador: eso pasa en
+    # clawdin_ble, después del audio y el WiFi, y sólo si sobra RAM interna.
+    assert "nimble_port_init" not in start
+    assert "heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)" in source
+    assert "kMinInternalFreeToStart" in source
+    # Volver a emparejar una compu conocida sólo en la ventana del arranque.
+    assert "BLE_GAP_REPEAT_PAIRING_IGNORE" in source
+    # Un pedazo que no entra en la cola deja un hueco (no se pega) y la PC
+    # se entera si escribió con respuesta.
+    assert "MarkLost" in source and "BLE_ATT_ERR_INSUFFICIENT_RES" in source
+    assert "DrainRing" in source and "NotifyChunker" in source
+    # "heap" del status: la RAM interna, no la PSRAM.
+    assert "esp_get_free_heap_size" not in source
 
 
 def test_ble_sources_are_built_tested_and_installed():

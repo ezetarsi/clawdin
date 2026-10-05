@@ -13,8 +13,8 @@ constexpr int64_t kMaxTzOffsetS = 14 * 3600;
 constexpr size_t kRawCmdMax = 64;           // un cmd más largo no se contesta
 constexpr int kMaxCount = 9999;
 
-const char* const kSnapshotKeys[] = {"total", "running", "waiting", "prompt",
-                                     "tokens", "tokens_today", "msg", "entries"};
+const char* const kSnapshotKeys[] = {"total", "running", "waiting", "prompt", "tokens",
+                                     "tokens_today", "msg", "entries", "completed"};
 
 const char* const kFolderPushCommands[] = {"char_begin", "file", "chunk", "file_end", "char_end"};
 
@@ -86,6 +86,33 @@ const char* DecisionResultName(DecisionResult result) {
     return "?";
 }
 
+// Para limpiar sin armar un Pending (casi 1 KB) en la pila de clawdin_ble.
+const BuddyLink::Pending& BuddyLink::EmptyPending() {
+    static const Pending empty;
+    return empty;
+}
+
+void BuddyLink::RememberDestructive(uint64_t key, size_t len) {
+    if (WasDestructive(key, len)) return;
+    destructive_keys_[destructive_next_] = key;
+    destructive_lens_[destructive_next_] = len;
+    destructive_next_ = (destructive_next_ + 1) % kDestructiveIds;
+}
+
+bool BuddyLink::WasDestructive(uint64_t key, size_t len) const {
+    for (int i = 0; i < kDestructiveIds; i++) {
+        if (destructive_lens_[i] != 0 && destructive_keys_[i] == key && destructive_lens_[i] == len) return true;
+    }
+    return false;
+}
+
+namespace {
+const BuddyHeartbeat& EmptyHeartbeat() {
+    static const BuddyHeartbeat empty;
+    return empty;
+}
+}  // namespace
+
 BuddyLink::BuddyLink(BuddySink* sink, char* line_buffer, size_t line_capacity,
                      const BuddyLinkConfig& config)
     : sink_(sink), cfg_(config), assembler_(line_buffer, line_capacity, config.partial_line_stale_ms) {}
@@ -100,7 +127,9 @@ void BuddyLink::OnConnected(uint32_t now_ms) {
     assembler_.Reset();
     has_snapshot_ = false;
     lost_reported_ = true;
-    pending_ = Pending();
+    pending_ = EmptyPending();
+    completed_field_seen_ = false;
+    last_completed_ = false;
 }
 
 void BuddyLink::OnDisconnected(uint32_t now_ms) {
@@ -113,7 +142,7 @@ void BuddyLink::OnDisconnected(uint32_t now_ms) {
         LinkLost();
     }
     has_snapshot_ = false;
-    pending_ = Pending();
+    pending_ = EmptyPending();
 }
 
 void BuddyLink::SetSecure(bool secure) { secure_ = connected_ && secure; }
@@ -121,8 +150,8 @@ void BuddyLink::SetSecure(bool secure) { secure_ = connected_ && secure; }
 void BuddyLink::LinkLost() {
     lost_reported_ = true;
     has_snapshot_ = false;
-    pending_ = Pending();
-    last_hb_ = BuddyHeartbeat();
+    pending_ = EmptyPending();
+    last_hb_ = EmptyHeartbeat();
     has_tokens_ = false;
     counters_.link_lost++;
     if (sink_ != nullptr) sink_->OnLinkLost();
@@ -139,6 +168,34 @@ void BuddyLink::Feed(const uint8_t* data, size_t n, uint32_t now_ms) {
     }
     feed_now_ = now_ms;
     assembler_.Feed(data, n, now_ms, OnLineThunk, this);
+}
+
+void BuddyLink::DropPartialLine() {
+    counters_.rx_gaps++;
+    assembler_.DiscardCurrentLine();
+}
+
+void BuddyLink::DrainRing(ByteRing* ring, const std::atomic<bool>* secure, uint32_t now_ms) {
+    if (ring == nullptr) return;
+    uint8_t chunk[128];
+    for (;;) {
+        bool at_gap = false;
+        const size_t n = ring->Read(chunk, sizeof(chunk), &at_gap);
+        if (n > 0) {
+            // Después de leer: la tarea de NimBLE guarda `secure` antes de
+            // escribir los bytes, así nunca se ven sin cifrar bytes cifrados.
+            if (secure != nullptr) SetSecure(secure->load(std::memory_order_acquire));
+            Feed(chunk, n, now_ms);
+        }
+        if (at_gap) {
+            // Lo que venía antes del hueco ya entró: se tira la línea cortada
+            // y recién ahí la cola vuelve a aceptar bytes.
+            DropPartialLine();
+            ring->ClearGap();
+            continue;
+        }
+        if (n == 0) break;
+    }
 }
 
 void BuddyLink::Tick(uint32_t now_ms) {
@@ -207,13 +264,20 @@ void BuddyLink::HandleSnapshot(const json::Value& root, uint32_t now_ms) {
         if (json::RawString(id, &raw, &raw_len) && raw_len > 0 &&
             json::CopyString(id, id_buf_, sizeof(id_buf_), &id_info) && id_info.full_length > 0) {
             has_prompt = true;
-            const uint64_t hash = Fnv1a64(raw, raw_len);
-            const bool same = pending_.open && pending_.raw_hash == hash && pending_.raw_len == raw_len;
+            // El mismo permiso es el mismo id DECODIFICADO ("req_1" y
+            // "req_\u0031" son iguales para la PC). Si no entra entero en
+            // id_buf_, se reconoce por los bytes crudos (y ése no se puede
+            // devolver: decide la PC).
+            const uint64_t key = id_info.truncated ? Fnv1a64(raw, raw_len) ^ 1u
+                                                   : Fnv1a64(id_buf_, id_info.length);
+            const size_t key_len = id_info.truncated ? raw_len : id_info.length;
+            const bool same = pending_.open && pending_.id_key == key && pending_.id_key_len == key_len;
             if (!same) {
-                pending_ = Pending();
+                pending_ = EmptyPending();
                 pending_.open = true;
                 pending_.raw_len = raw_len;
-                pending_.raw_hash = hash;
+                pending_.id_key = key;
+                pending_.id_key_len = key_len;
                 pending_.echoable = raw_len < sizeof(pending_.raw_id);
                 if (pending_.echoable) {
                     std::memcpy(pending_.raw_id, raw, raw_len);
@@ -227,7 +291,7 @@ void BuddyLink::HandleSnapshot(const json::Value& root, uint32_t now_ms) {
                     // El director guarda ids de hasta 47 bytes: uno más largo
                     // (o raro) viaja con un alias y se traduce a la vuelta.
                     std::snprintf(pending_.director_id, sizeof(pending_.director_id), "~%016llx",
-                                  static_cast<unsigned long long>(hash));
+                                  static_cast<unsigned long long>(key));
                 }
             }
 
@@ -235,25 +299,35 @@ void BuddyLink::HandleSnapshot(const json::Value& root, uint32_t now_ms) {
             json::StringInfo hint_info;
             const json::Value tool = json::Get(prompt, "tool");
             const json::Value hint = json::Get(prompt, "hint");
-            json::CopyString(tool, tool_buf_, sizeof(tool_buf_), &tool_info);
+            const bool tool_ok = json::CopyString(tool, tool_buf_, sizeof(tool_buf_), &tool_info);
             const bool hint_ok = json::CopyString(hint, hint_buf_, sizeof(hint_buf_), &hint_info);
+            if (!tool_ok) tool_buf_[0] = '\0';
             // Lo que el aparato no ve completo no lo aprueba: textos cortados,
             // un NUL o caracteres de control que esconden parte del comando,
-            // un comando que no vino, o un id que no se puede devolver igual.
+            // una herramienta o un comando que no vino (o no es un string),
+            // o un id que no se puede devolver igual.
             const bool fail_closed = tool_info.truncated || hint_info.truncated || tool_info.has_nul ||
                                      hint_info.has_nul || tool_info.has_control || hint_info.has_control ||
-                                     !hint_ok || hint_info.full_length == 0 || !pending_.echoable;
+                                     !tool_ok || tool_info.full_length == 0 || !hint_ok ||
+                                     hint_info.full_length == 0 || !pending_.echoable;
             hb.SetPrompt(pending_.director_id, tool_buf_, hint_buf_, fail_closed);
             // Una vez destructivo, siempre: si la PC cambia el texto del mismo
-            // permiso, el director tampoco lo deja aprobar.
-            if (PromptNeedsPc(hb.prompt)) pending_.needs_pc = true;
+            // permiso, el director tampoco lo deja aprobar. Se recuerda
+            // también entre reconexiones (el director reabre el permiso si
+            // vuelve después de un corte).
+            if (PromptNeedsPc(hb.prompt)) {
+                if (!pending_.needs_pc) RememberDestructive(pending_.id_key, pending_.id_key_len);
+                pending_.needs_pc = true;
+            } else if (!pending_.needs_pc && WasDestructive(pending_.id_key, pending_.id_key_len)) {
+                pending_.needs_pc = true;
+            }
             if (pending_.needs_pc) hb.prompt.pc_destructive = true;
             pending_.prompt = hb.prompt;
         }
     }
     if (!has_prompt) {
         // Sin permiso (o uno que no se puede identificar: decide la PC).
-        pending_ = Pending();
+        pending_ = EmptyPending();
     }
 
     last_hb_ = hb;
@@ -261,6 +335,15 @@ void BuddyLink::HandleSnapshot(const json::Value& root, uint32_t now_ms) {
     lost_reported_ = false;
     last_snapshot_ms_ = now_ms;
     if (sink_ != nullptr) sink_->OnHeartbeat(hb);
+
+    // "completed": lo que usa el firmware de referencia para festejar el fin
+    // de un turno. Si la PC lo manda, avisa en el flanco (false -> true).
+    bool completed = false;
+    if (json::AsBool(json::Get(root, "completed"), &completed)) {
+        completed_field_seen_ = true;
+        if (completed && !last_completed_ && sink_ != nullptr) sink_->OnTurnCompleted();
+        last_completed_ = completed;
+    }
 
     uint64_t tokens = 0;
     if (json::AsUint64(json::Get(root, "tokens"), &tokens)) {
@@ -297,8 +380,10 @@ void BuddyLink::HandleTurn(const json::Value& root, uint32_t now_ms) {
                             static_cast<uint32_t>(now_ms - last_deny_ms_) < cfg_.deny_failure_grace_ms;
     if (failed && !after_deny && sink_ != nullptr) sink_->OnCommandFailed();
     // Un mensaje del asistente con tool_use todavía no terminó el turno:
-    // Claude sigue trabajando.
-    if (json::StringEquals(json::Get(root, "role"), "assistant") && !has_tool_use && sink_ != nullptr) {
+    // Claude sigue trabajando. Si las fotos traen "completed", manda eso (es
+    // lo que usa el firmware de referencia) y esta regla queda de respaldo.
+    if (!completed_field_seen_ && json::StringEquals(json::Get(root, "role"), "assistant") && !has_tool_use &&
+        sink_ != nullptr) {
         sink_->OnTurnCompleted();
     }
 }
@@ -407,7 +492,13 @@ void BuddyLink::SendStatus(const char* raw_cmd, size_t raw_len) {
         if (st.has_usb) w.Key("usb").Bool(st.usb);
         w.EndObject();
     }
-    w.Key("sys").BeginObject().Key("up").Uint(st.uptime_s).Key("heap").Uint(st.heap_free).EndObject();
+    w.Key("sys").BeginObject().Key("up").Uint(st.uptime_s).Key("heap").Uint(st.heap_free);
+    // Extras de Clawdin (la PC ignora lo que no conoce): para mirar en la
+    // placa que no se achiquen con las horas.
+    if (st.heap_psram > 0) w.Key("heap_psram").Uint(st.heap_psram);
+    if (st.stack_ble > 0) w.Key("stk_ble").Uint(st.stack_ble);
+    if (st.stack_host > 0) w.Key("stk_host").Uint(st.stack_host);
+    w.EndObject();
     w.Key("stats").BeginObject().Key("appr").Uint(stats_.approved).Key("deny").Uint(stats_.denied);
     if (st.level >= 0) w.Key("lvl").Int(st.level);
     w.EndObject();

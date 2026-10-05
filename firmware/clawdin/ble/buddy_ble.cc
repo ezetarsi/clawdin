@@ -1,6 +1,7 @@
 // La capa BLE de Clawdin con NimBLE. Lo que se puede probar sin radio está
-// en buddy_protocol.cc (BuddyLink); acá queda sólo lo que habla con ESP-IDF:
-// el servicio Nordic UART, la seguridad, la publicidad, las tareas y NVS.
+// en buddy_protocol.cc (BuddyLink), byte_ring.h y notify_chunker.h; acá queda
+// sólo lo que habla con ESP-IDF: el servicio Nordic UART, la seguridad, la
+// publicidad, las tareas y NVS.
 //
 // Seguridad (lo que pide REFERENCE.md):
 //   - LE Secure Connections con bonding y MITM, sin pareo "legacy"
@@ -11,13 +12,23 @@
 //     autenticado. El primer acceso dispara el pareo; las reconexiones usan la
 //     clave guardada (NVS, CONFIG_BT_NIMBLE_NVS_PERSIST) sin preguntar nada.
 //   - {"cmd":"unpair"} borra todos los bonds (ble_store_clear).
+//   - Volver a emparejar una compu que Clawdin ya conoce (la compu lo olvidó
+//     por su cuenta) sólo se acepta en los primeros minutos después de
+//     prender el BLE: si no, cualquiera que se haga pasar por la dirección de
+//     la compu podría borrar el bond bueno sin saber la clave.
+//   - Una conexión que no se cifra en 60 s se corta (hay una sola: no puede
+//     quedar tomada por algo que nunca empareja).
 //
 // Tareas:
 //   - NimBLE (host): callbacks de GAP y GATT. No toca el display ni NVS: deja
-//     los bytes en un ByteRing y los eventos en una cola.
-//   - clawdin_ble: arma las líneas, corre el BuddyLink, llama al display,
-//     manda las notificaciones y guarda en NVS. Se despierta con cada evento
-//     o cada 200 ms (los 30 s sin foto se miden acá).
+//     los bytes en un ByteRing y los eventos en una cola. Los bytes avisan
+//     con un solo evento Data a la vez, así la cola queda para los eventos de
+//     control (conexión, cifrado, clave, decisiones), que no se pueden perder.
+//   - clawdin_ble: espera a que xiaozhi tenga el audio y el WiFi andando,
+//     prende NimBLE si sobra RAM interna, y después arma las líneas, corre el
+//     BuddyLink, llama al display, manda las notificaciones y guarda en NVS.
+//     Se despierta con cada evento o cada 200 ms (los 30 s sin foto se miden
+//     acá).
 //   - La tarea de la cara llama a clawdin_on_approval_decision (fuera del
 //     lock del display): sólo encola.
 #include "buddy_ble.h"
@@ -53,10 +64,12 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
+#include "application.h"
 #include "board.h"
 #include "buddy_protocol.h"
 #include "byte_ring.h"
 #include "clawdin_face_display.h"
+#include "notify_chunker.h"
 #include "settings.h"
 
 // Está en store/config de NimBLE pero sin header (los ejemplos de ESP-IDF
@@ -78,14 +91,43 @@ constexpr const char* kDefaultPetName = "Clawdin";
 constexpr size_t kLineCapacity = 8 * 1024 + 1;
 constexpr uint32_t kRxRingBytes = 16 * 1024;
 constexpr int kEventQueueLength = 16;
-constexpr uint32_t kWorkerStack = 6144;
-constexpr UBaseType_t kWorkerPriority = 2;  // por encima de la cara (1), por debajo del audio
+// Corre el BuddyLink, el director (PromptNeedsPc, IsDestructiveCommand) y
+// snprintf: con 6 KB quedaba justo. Va en RAM interna (toca NVS).
+constexpr uint32_t kWorkerStack = 8192;
+constexpr UBaseType_t kWorkerPriority = 2;  // por encima de la cara (1), igual que opus_codec y activation
 constexpr uint32_t kWorkerPeriodMs = 200;
 constexpr uint32_t kPasskeyTimeoutMs = 90 * 1000;
+constexpr uint32_t kUnencryptedTimeoutMs = 60 * 1000;  // más que los 30 s del SMP y lo que tarda escribir la clave
+constexpr uint32_t kRepeatPairingWindowMs = 5 * 60 * 1000;
+constexpr uint32_t kStackLogPeriodMs = 10 * 60 * 1000;
 constexpr int kNotifyRetries = 50;             // de a un tick: medio segundo como mucho
-constexpr uint16_t kAdvIntervalMin = 160;      // 100 ms (unidades de 0,625 ms)
-constexpr uint16_t kAdvIntervalMax = 240;      // 150 ms
+constexpr TickType_t kDecisionPostWait = pdMS_TO_TICKS(20);
 constexpr size_t kMaxNotifyPayload = 244;      // MTU 247 - 3
+
+// Cuándo prender NimBLE: xiaozhi arma el AFE, el audio y el WiFi en ese
+// orden, y esp_wifi_start() tiene ESP_ERROR_CHECK. Si el BLE se comiera
+// antes la RAM interna, la placa entraría en un ciclo de reinicios. Se
+// espera a que el aparato llegue a un estado "andando" (o 45 s, para cuando
+// no hay WiFi) y se mira cuánta RAM interna queda. Los umbrales son una
+// estimación (el controlador usa unos 30-40 KB internos): se calibran con la
+// placa (docs/ble.md, "Probar con la placa").
+constexpr uint32_t kStartLatestMs = 45 * 1000;
+constexpr uint32_t kStartRetryMs = 30 * 1000;
+constexpr size_t kMinInternalFreeToStart = 72 * 1024;
+constexpr size_t kMinInternalBlockToStart = 16 * 1024;
+
+// Publicidad: rápida un rato (para emparejar o reconectar enseguida) y
+// después lenta, para dejarle la radio al WiFi y al audio.
+constexpr uint16_t kAdvFastMin = 160;          // 100 ms (unidades de 0,625 ms)
+constexpr uint16_t kAdvFastMax = 240;          // 150 ms
+constexpr int32_t kAdvFastDurationMs = 30 * 1000;
+constexpr uint16_t kAdvSlowMin = 800;          // 500 ms
+constexpr uint16_t kAdvSlowMax = 1600;         // 1 s
+// Con el enlace cifrado: el tráfico son unos pocos KB cada 10 s, así que se
+// pide un intervalo de conexión largo (unidades de 1,25 ms).
+constexpr uint16_t kConnItvlMin = 40;          // 50 ms
+constexpr uint16_t kConnItvlMax = 80;          // 100 ms
+constexpr uint16_t kConnSupervisionTimeout = 400;  // 4 s (unidades de 10 ms)
 
 // Nordic UART Service, en el orden de bytes de NimBLE (al revés).
 //   servicio 6e400001-b5a3-f393-e0a9-e50e24dcca9e
@@ -112,6 +154,10 @@ struct Event {
     uint32_t value = 0;
     char id[kPromptIdMax] = {};
     char outcome[16] = {};
+};
+
+struct NotifyTarget {
+    uint16_t conn;
 };
 
 class BuddyBleService final : public BuddySink {
@@ -153,13 +199,17 @@ private:
     static void BuildGattTable();
     static uint32_t NowMs() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
     static bool LinkEncrypted(uint16_t conn_handle);
-    void Advertise();
-    void Post(const Event& event);
+    static bool NotifyChunk(void* user, const char* data, size_t n);
+    void Advertise(bool fast);
+    bool Post(const Event& event, TickType_t wait = 0);
     static void WorkerEntry(void* arg);
     void WorkerLoop();
+    void WaitAndStartStack();
+    bool StartStack();
+    void WaitEvents(uint32_t wait_ms);
     void HandleEvent(const Event& event, uint32_t now);
-    void DrainRx(uint32_t now);
     void HidePasskey();
+    void LogResources(const char* when);
 
     ClawdinFaceDisplay* display_ = nullptr;
     BuddyLink* link_ = nullptr;
@@ -167,18 +217,25 @@ private:
     QueueHandle_t events_ = nullptr;
     bool started_ = false;
     uint8_t own_addr_type_ = 0;
+    uint32_t stack_started_ms_ = 0;  // se escribe antes de crear la tarea del host
+    TaskHandle_t host_task_ = nullptr;
 
     // Escritos por la tarea del host, leídos por clawdin_ble.
     std::atomic<uint16_t> conn_handle_{BLE_HS_CONN_HANDLE_NONE};
     std::atomic<bool> secure_{false};
     std::atomic<bool> subscribed_{false};
     std::atomic<uint16_t> mtu_{23};
+    std::atomic<bool> data_pending_{false};  // hay un evento Data en la cola
 
     // Sólo clawdin_ble.
     std::string name_;
     std::string owner_;
     bool passkey_shown_ = false;
     uint32_t passkey_since_ = 0;
+    uint32_t connected_since_ = 0;
+    bool unencrypted_cut_ = false;
+    uint32_t last_stack_log_ = 0;
+    NotifyChunker chunker_;
 };
 
 // ---------------------------------------------------------------------------
@@ -212,11 +269,12 @@ void BuddyBleService::BuildGattTable() {
     // g_services[1] en cero: fin de la lista.
 }
 
+// Desde el constructor de la placa: sólo memoria (PSRAM), NVS y la tarea. El
+// Bluetooth se prende después, desde clawdin_ble (WaitAndStartStack).
 void BuddyBleService::Start(ClawdinFaceDisplay* display) {
     if (started_ || display == nullptr) return;
     started_ = true;
     display_ = display;
-    const size_t internal_before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
 
     // Lo grande va a la PSRAM (la RAM interna es del audio y del DMA de la cara).
     auto alloc = [](size_t bytes) -> void* {
@@ -244,13 +302,56 @@ void BuddyBleService::Start(ClawdinFaceDisplay* display) {
         link_->RestoreStats(stats);
     }
 
+    if (xTaskCreate(WorkerEntry, "clawdin_ble", kWorkerStack, this, kWorkerPriority, nullptr) != pdPASS) {
+        ESP_LOGE(TAG, "No pude crear la tarea clawdin_ble");
+    }
+}
+
+// Espera a que xiaozhi termine de arrancar (audio y red) y a que sobre RAM
+// interna, y recién ahí prende el controlador y NimBLE. Mientras tanto
+// atiende la cola (las decisiones dan "not_connected").
+void BuddyBleService::WaitAndStartStack() {
+    const uint32_t since = NowMs();
+    for (;;) {
+        const DeviceState state = Application::GetInstance().GetDeviceState();
+        const bool running = state == kDeviceStateIdle || state == kDeviceStateConnecting ||
+                             state == kDeviceStateListening || state == kDeviceStateSpeaking ||
+                             state == kDeviceStateNotifying;
+        if (running || NowMs() - since >= kStartLatestMs) break;
+        WaitEvents(500);
+    }
+    bool warned = false;
+    for (;;) {
+        const size_t free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+        if (free_internal >= kMinInternalFreeToStart && largest >= kMinInternalBlockToStart) {
+            if (StartStack()) return;
+            ESP_LOGE(TAG, "No pude prender NimBLE: Clawdin sigue sin Claude Desktop");
+            for (;;) WaitEvents(60 * 1000);
+        }
+        if (!warned) {
+            warned = true;
+            ESP_LOGW(TAG,
+                     "No alcanza la RAM interna para el BLE (%u libres, bloque mayor %u; hacen falta %u y %u): "
+                     "Clawdin sigue sin Claude Desktop y reintenta cada %u s",
+                     static_cast<unsigned>(free_internal), static_cast<unsigned>(largest),
+                     static_cast<unsigned>(kMinInternalFreeToStart), static_cast<unsigned>(kMinInternalBlockToStart),
+                     static_cast<unsigned>(kStartRetryMs / 1000));
+        }
+        WaitEvents(kStartRetryMs);
+    }
+}
+
+bool BuddyBleService::StartStack() {
+    const size_t internal_before = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+
     // nimble_port_init() prende también el controlador. Las claves de los
     // bonds quedan en NVS (CONFIG_BT_NIMBLE_NVS_PERSIST, en el config.json de
     // la placa); NVS ya lo inicializó app_main.
     const esp_err_t err = nimble_port_init();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "nimble_port_init: %s", esp_err_to_name(err));
-        return;
+        return false;
     }
 
     ble_hs_cfg.reset_cb = OnReset;
@@ -271,20 +372,19 @@ void BuddyBleService::Start(ClawdinFaceDisplay* display) {
     if (rc == 0) rc = ble_gatts_add_svcs(g_services);
     if (rc != 0) {
         ESP_LOGE(TAG, "No pude registrar el servicio Nordic UART: %d", rc);
-        return;
+        return false;
     }
     rc = ble_svc_gap_device_name_set(kDeviceName);
     if (rc != 0) ESP_LOGW(TAG, "No pude poner el nombre: %d", rc);
     ble_store_config_init();
 
-    if (xTaskCreate(WorkerEntry, "clawdin_ble", kWorkerStack, this, kWorkerPriority, nullptr) != pdPASS) {
-        ESP_LOGE(TAG, "No pude crear la tarea clawdin_ble");
-        return;
-    }
+    stack_started_ms_ = NowMs();
     nimble_port_freertos_init(HostTask);
+    host_task_ = xTaskGetHandle("nimble_host");
     ESP_LOGI(TAG, "BLE '%s' prendido; RAM interna libre: %u -> %u bytes", kDeviceName,
              static_cast<unsigned>(internal_before),
              static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
+    return true;
 }
 
 void BuddyBleService::HostTask(void* arg) {
@@ -303,13 +403,13 @@ void BuddyBleService::OnSync() {
         ESP_LOGE(TAG, "Sin dirección de BLE: %d", rc);
         return;
     }
-    self.Advertise();
+    self.Advertise(/*fast=*/true);
 }
 
 // Publicidad: los flags y el UUID del servicio en el paquete, el nombre en la
 // respuesta al escaneo (como el firmware de referencia: Claude Desktop escanea
-// activo). Juntos no entran en 31 bytes.
-void BuddyBleService::Advertise() {
+// activo). Juntos no entran en 31 bytes. Rápida 30 s, después lenta.
+void BuddyBleService::Advertise(bool fast) {
     if (conn_handle_.load() != BLE_HS_CONN_HANDLE_NONE) return;
 
     struct ble_hs_adv_fields fields;
@@ -341,9 +441,10 @@ void BuddyBleService::Advertise() {
     std::memset(&params, 0, sizeof(params));
     params.conn_mode = BLE_GAP_CONN_MODE_UND;
     params.disc_mode = BLE_GAP_DISC_MODE_GEN;
-    params.itvl_min = kAdvIntervalMin;
-    params.itvl_max = kAdvIntervalMax;
-    rc = ble_gap_adv_start(own_addr_type_, nullptr, BLE_HS_FOREVER, &params, GapEvent, this);
+    params.itvl_min = fast ? kAdvFastMin : kAdvSlowMin;
+    params.itvl_max = fast ? kAdvFastMax : kAdvSlowMax;
+    rc = ble_gap_adv_start(own_addr_type_, nullptr, fast ? kAdvFastDurationMs : BLE_HS_FOREVER, &params, GapEvent,
+                           this);
     if (rc != 0 && rc != BLE_HS_EALREADY) {
         ESP_LOGE(TAG, "ble_gap_adv_start: %d", rc);
     }
@@ -364,7 +465,7 @@ int BuddyBleService::GapEvent(struct ble_gap_event* event, void* arg) {
     switch (event->type) {
         case BLE_GAP_EVENT_CONNECT:
             if (event->connect.status != 0) {
-                self->Advertise();
+                self->Advertise(/*fast=*/true);
                 return 0;
             }
             self->conn_handle_.store(event->connect.conn_handle);
@@ -385,11 +486,13 @@ int BuddyBleService::GapEvent(struct ble_gap_event* event, void* arg) {
             ev.type = EventType::Disconnected;
             ev.value = static_cast<uint32_t>(event->disconnect.reason);
             self->Post(ev);
-            self->Advertise();
+            self->Advertise(/*fast=*/true);
             return 0;
 
         case BLE_GAP_EVENT_ADV_COMPLETE:
-            self->Advertise();
+            // Se terminaron los 30 s de publicidad rápida (o la cortó el
+            // host): sigue la lenta.
+            self->Advertise(/*fast=*/false);
             return 0;
 
         case BLE_GAP_EVENT_ENC_CHANGE:
@@ -397,6 +500,16 @@ int BuddyBleService::GapEvent(struct ble_gap_event* event, void* arg) {
                 self->secure_.store(true, std::memory_order_release);
                 ev.type = EventType::Encrypted;
                 self->Post(ev);
+                // Poco tráfico: intervalo largo, le deja la radio al WiFi.
+                // Si la PC no acepta, sigue con el que eligió (no es un error).
+                struct ble_gap_upd_params upd;
+                std::memset(&upd, 0, sizeof(upd));
+                upd.itvl_min = kConnItvlMin;
+                upd.itvl_max = kConnItvlMax;
+                upd.latency = 0;
+                upd.supervision_timeout = kConnSupervisionTimeout;
+                const int rc = ble_gap_update_params(event->enc_change.conn_handle, &upd);
+                if (rc != 0) ESP_LOGW(TAG, "ble_gap_update_params: %d", rc);
             } else {
                 // Clave mal escrita, pareo sin MITM o sin SC: afuera.
                 ev.type = EventType::PairingFailed;
@@ -437,9 +550,16 @@ int BuddyBleService::GapEvent(struct ble_gap_event* event, void* arg) {
             return 0;
 
         case BLE_GAP_EVENT_REPEAT_PAIRING: {
-            // La PC se olvidó del bond (Forget) y el aparato todavía lo tiene:
-            // se borra el viejo y se empareja de nuevo, con clave nueva en la
-            // pantalla.
+            // La PC se olvidó del bond y el aparato todavía lo tiene. Borrar
+            // el viejo antes de saber si el pareo nuevo sale bien deja que
+            // cualquiera que copie la dirección de la compu lo borre sin
+            // saber la clave. Por eso sólo se acepta en los primeros minutos
+            // después de prender (docs/ble.md: "reiniciá Clawdin y emparejá").
+            if (NowMs() - self->stack_started_ms_ > kRepeatPairingWindowMs) {
+                ESP_LOGW(TAG, "Una compu conocida quiere emparejar de nuevo: reiniciá Clawdin y emparejá en "
+                              "los primeros 5 minutos");
+                return BLE_GAP_REPEAT_PAIRING_IGNORE;
+            }
             struct ble_gap_conn_desc desc;
             if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
                 ble_store_util_delete_peer(&desc.peer_id_addr);
@@ -465,29 +585,54 @@ int BuddyBleService::GattAccess(uint16_t conn_handle, uint16_t attr_handle, stru
     // flag, así nunca ve bytes "sin cifrar" que llegaron cifrados.
     self.secure_.store(true, std::memory_order_release);
 
-    uint8_t buf[512];
-    uint16_t len = 0;
-    if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof(buf), &len) != 0) return BLE_ATT_ERR_UNLIKELY;
-    if (!self.rx_.Write(buf, len)) {
-        ESP_LOGW(TAG, "Cola de BLE llena: se perdieron %u bytes", static_cast<unsigned>(len));
+    // De a pedazos chicos (la pila del host es de 4 KB). Si algo no entra, la
+    // cola marca un hueco y clawdin_ble tira la línea cortada: nunca se
+    // pegan dos pedazos que no iban juntos.
+    const uint16_t total = OS_MBUF_PKTLEN(ctxt->om);
+    uint8_t buf[64];
+    bool lost = false;
+    for (uint16_t off = 0; off < total;) {
+        const size_t left = static_cast<size_t>(total - off);
+        const uint16_t n = static_cast<uint16_t>(left < sizeof(buf) ? left : sizeof(buf));
+        if (os_mbuf_copydata(ctxt->om, off, n, buf) != 0) {
+            self.rx_.MarkLost(left);
+            lost = true;
+            break;
+        }
+        if (!self.rx_.Write(buf, n)) {
+            if (left > n) self.rx_.MarkLost(left - n);
+            lost = true;
+            break;
+        }
+        off = static_cast<uint16_t>(off + n);
     }
-    Event ev;
-    ev.type = EventType::Data;
-    self.Post(ev);
-    return 0;
+    if (lost) {
+        ESP_LOGW(TAG, "Cola de BLE llena: se descarta la línea en curso");
+    }
+    // Un solo aviso pendiente a la vez: la cola de eventos queda para los de
+    // control. clawdin_ble baja el flag antes de vaciar la cola de bytes.
+    if (!self.data_pending_.exchange(true)) {
+        Event ev;
+        ev.type = EventType::Data;
+        if (!self.Post(ev)) self.data_pending_.store(false);  // igual se vacía cada 200 ms
+    }
+    // Con respuesta, la PC se entera de que esto no llegó.
+    return lost ? BLE_ATT_ERR_INSUFFICIENT_RES : 0;
 }
 
 // ---------------------------------------------------------------------------
 // Tarea clawdin_ble
 
-void BuddyBleService::Post(const Event& event) {
-    if (events_ == nullptr) return;
-    // Nunca bloquea: la tarea de NimBLE y la de la cara no esperan a nadie.
-    // Si la cola está llena, un Data se puede perder sin problema (la
-    // tarea igual vacía la cola de bytes cada 200 ms).
-    if (xQueueSend(events_, &event, 0) != pdTRUE && event.type != EventType::Data) {
+bool BuddyBleService::Post(const Event& event, TickType_t wait) {
+    if (events_ == nullptr) return false;
+    // La tarea de NimBLE nunca espera (wait = 0). Los Data van de a uno (ver
+    // GattAccess), así que la cola casi nunca se llena; si pasa, un Data se
+    // puede perder sin problema (la tarea vacía la cola de bytes cada 200 ms).
+    if (xQueueSend(events_, &event, wait) == pdTRUE) return true;
+    if (event.type != EventType::Data) {
         ESP_LOGW(TAG, "Cola de eventos llena: se perdió el evento %d", static_cast<int>(event.type));
     }
+    return false;
 }
 
 void BuddyBleService::PostDecision(const char* prompt_id, const char* outcome) {
@@ -499,7 +644,8 @@ void BuddyBleService::PostDecision(const char* prompt_id, const char* outcome) {
     ev.type = EventType::Decision;
     std::strncpy(ev.id, prompt_id != nullptr ? prompt_id : "", sizeof(ev.id) - 1);
     std::strncpy(ev.outcome, outcome != nullptr ? outcome : "", sizeof(ev.outcome) - 1);
-    Post(ev);
+    // Desde la tarea de la cara: puede esperar un poquito antes de perderla.
+    Post(ev, kDecisionPostWait);
 }
 
 void BuddyBleService::WorkerEntry(void* arg) {
@@ -507,19 +653,37 @@ void BuddyBleService::WorkerEntry(void* arg) {
     vTaskDelete(nullptr);
 }
 
+void BuddyBleService::WaitEvents(uint32_t wait_ms) {
+    Event ev;
+    if (xQueueReceive(events_, &ev, pdMS_TO_TICKS(wait_ms)) == pdTRUE) {
+        do {
+            HandleEvent(ev, NowMs());
+        } while (xQueueReceive(events_, &ev, 0) == pdTRUE);
+    }
+}
+
 void BuddyBleService::WorkerLoop() {
+    WaitAndStartStack();
     for (;;) {
-        Event ev;
-        if (xQueueReceive(events_, &ev, pdMS_TO_TICKS(kWorkerPeriodMs)) == pdTRUE) {
-            do {
-                HandleEvent(ev, NowMs());
-            } while (xQueueReceive(events_, &ev, 0) == pdTRUE);
-        }
+        WaitEvents(kWorkerPeriodMs);
         const uint32_t now = NowMs();
-        DrainRx(now);
+        link_->DrainRing(&rx_, &secure_, now);
         link_->Tick(now);
         if (passkey_shown_ && now - passkey_since_ > kPasskeyTimeoutMs) {
             HidePasskey();  // la persona no la escribió: no queda tapando la cara
+        }
+        // Una sola conexión: algo que se conecta y nunca cifra no puede dejar
+        // afuera a Claude Desktop.
+        const uint16_t conn = conn_handle_.load();
+        if (link_->connected() && !secure_.load() && !unencrypted_cut_ && conn != BLE_HS_CONN_HANDLE_NONE &&
+            now - connected_since_ > kUnencryptedTimeoutMs) {
+            unencrypted_cut_ = true;
+            ESP_LOGW(TAG, "Conexión sin cifrar hace %u s: la corto", static_cast<unsigned>(kUnencryptedTimeoutMs / 1000));
+            ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+        }
+        if (now - last_stack_log_ >= kStackLogPeriodMs) {
+            last_stack_log_ = now;
+            LogResources("cada 10 min");
         }
     }
 }
@@ -529,6 +693,9 @@ void BuddyBleService::HandleEvent(const Event& event, uint32_t now) {
         case EventType::Connected:
             ESP_LOGI(TAG, "Conectado");
             link_->OnConnected(now);
+            chunker_.Reset();
+            connected_since_ = now;
+            unencrypted_cut_ = false;
             break;
         case EventType::Disconnected:
             ESP_LOGI(TAG, "Desconectado (%u)", static_cast<unsigned>(event.value));
@@ -551,23 +718,19 @@ void BuddyBleService::HandleEvent(const Event& event, uint32_t now) {
             break;
         case EventType::Decision: {
             const DecisionResult result = link_->OnApprovalDecision(event.id, event.outcome, now);
-            ESP_LOGI(TAG, "Permiso %s: %s -> %s", event.id, event.outcome, DecisionResultName(result));
+            if (result == DecisionResult::SendFailed || result == DecisionResult::NotConnected) {
+                // El director ya mostró aprobado/denegado: queda en el log que
+                // a la PC no le llegó (decide ella, como con no_decision).
+                ESP_LOGW(TAG, "Permiso %s: %s -> %s (decide la compu)", event.id, event.outcome,
+                         DecisionResultName(result));
+            } else {
+                ESP_LOGI(TAG, "Permiso %s: %s -> %s", event.id, event.outcome, DecisionResultName(result));
+            }
             break;
         }
         case EventType::Data:
-            break;  // DrainRx, a continuación
-    }
-}
-
-void BuddyBleService::DrainRx(uint32_t now) {
-    uint8_t chunk[256];
-    for (;;) {
-        const size_t n = rx_.Read(chunk, sizeof(chunk));
-        if (n == 0) break;
-        // Después de leer: GattAccess guardó secure_ antes de escribir estos
-        // bytes (ver el comentario allá).
-        link_->SetSecure(secure_.load(std::memory_order_acquire));
-        link_->Feed(chunk, n, now);
+            data_pending_.store(false);  // antes de vaciar la cola de bytes
+            break;
     }
 }
 
@@ -577,35 +740,45 @@ void BuddyBleService::HidePasskey() {
     display_->HidePairingPasskey();
 }
 
+void BuddyBleService::LogResources(const char* when) {
+    ESP_LOGI(TAG, "Recursos (%s): RAM interna libre %u, PSRAM libre %u, pila libre clawdin_ble %u, nimble_host %u",
+             when, static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
+             static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)),
+             static_cast<unsigned>(host_task_ != nullptr ? uxTaskGetStackHighWaterMark(host_task_) : 0));
+}
+
 // ---------------------------------------------------------------------------
 // BuddySink
 
+// Un pedazo de la línea en una notificación. Sin buffers, espera a que el
+// controlador mande los anteriores (de a un tick, medio segundo como mucho).
+bool BuddyBleService::NotifyChunk(void* user, const char* data, size_t n) {
+    const auto* target = static_cast<const NotifyTarget*>(user);
+    for (int tries = 0;; tries++) {
+        struct os_mbuf* om = ble_hs_mbuf_from_flat(data, static_cast<uint16_t>(n));
+        // notify_custom se queda con el mbuf, salga bien o mal.
+        const int rc = om != nullptr ? ble_gatts_notify_custom(target->conn, g_tx_handle, om) : BLE_HS_ENOMEM;
+        if (rc == 0) return true;
+        if (rc == BLE_HS_ENOMEM && tries + 1 < kNotifyRetries) {
+            vTaskDelay(1);
+            continue;
+        }
+        ESP_LOGW(TAG, "No pude notificar (%d)", rc);
+        return false;
+    }
+}
+
 bool BuddyBleService::SendLine(const char* line, size_t len) {
-    const uint16_t conn = conn_handle_.load();
-    if (conn == BLE_HS_CONN_HANDLE_NONE || !subscribed_.load()) return false;
+    NotifyTarget target{conn_handle_.load()};
+    if (target.conn == BLE_HS_CONN_HANDLE_NONE || !subscribed_.load()) return false;
     // Cada notificación lleva como mucho MTU - 3 bytes; la PC arma la línea.
+    // Si una línea anterior quedó cortada, NotifyChunker manda antes un "\n"
+    // para que la PC la tire y ésta no se le pegue.
     size_t chunk = mtu_.load() > 3 ? mtu_.load() - 3u : 20u;
     if (chunk < 20) chunk = 20;
     if (chunk > kMaxNotifyPayload) chunk = kMaxNotifyPayload;
-    size_t offset = 0;
-    while (offset < len) {
-        const size_t n = len - offset < chunk ? len - offset : chunk;
-        int tries = 0;
-        for (;;) {
-            struct os_mbuf* om = ble_hs_mbuf_from_flat(line + offset, static_cast<uint16_t>(n));
-            // notify_custom se queda con el mbuf, salga bien o mal.
-            const int rc = om != nullptr ? ble_gatts_notify_custom(conn, g_tx_handle, om) : BLE_HS_ENOMEM;
-            if (rc == 0) break;
-            if (rc == BLE_HS_ENOMEM && ++tries < kNotifyRetries) {
-                vTaskDelay(1);  // sin buffers: esperar a que el controlador mande los anteriores
-                continue;
-            }
-            ESP_LOGW(TAG, "No pude notificar (%d)", rc);
-            return false;
-        }
-        offset += n;
-    }
-    return true;
+    return chunker_.Send(line, len, chunk, NotifyChunk, &target);
 }
 
 bool BuddyBleService::SetName(const char* name) {
@@ -655,7 +828,12 @@ void BuddyBleService::FillStatus(BuddyStatus* status) {
         status->usb = charging || !discharging;  // AXP2101: sin descargar = con VBUS
     }
     status->uptime_s = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
-    status->heap_free = static_cast<uint32_t>(esp_get_free_heap_size());
+    // "heap" es la RAM interna (la que escasea; la referencia no tiene
+    // PSRAM). La PSRAM y lo que les sobró a las pilas van aparte.
+    status->heap_free = static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    status->heap_psram = static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    status->stack_ble = static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr));  // FillStatus corre en clawdin_ble
+    status->stack_host = host_task_ != nullptr ? static_cast<uint32_t>(uxTaskGetStackHighWaterMark(host_task_)) : 0;
     status->level = display_->BuddyLevel();
 }
 

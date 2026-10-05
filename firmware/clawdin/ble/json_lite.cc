@@ -185,6 +185,9 @@ size_t NextUnit(const char** pp, const char* e, char out[4], bool* nul, bool* co
                 break;
             }
         }
+        // DEL (0x7F) y los controles C1 (U+0080..U+009F, C2 80..C2 9F) se
+        // pueden mandar crudos en JSON: cuentan igual que escapados.
+        if (c == 0x7F || (k == 2 && c == 0xC2 && static_cast<unsigned char>(p[1]) <= 0x9F)) *control = true;
         std::memcpy(out, p, k);
         *pp = p + k;
         return k;
@@ -232,7 +235,7 @@ size_t NextUnit(const char** pp, const char* e, char out[4], bool* nul, bool* co
         return 1;
     }
     if (cp < 0x20 && cp != '\t' && cp != '\n' && cp != '\r') *control = true;
-    if (cp == 0x7F) *control = true;
+    if (cp >= 0x7F && cp <= 0x9F) *control = true;  // DEL y los controles C1
     return EncodeUtf8(cp, out);
 }
 

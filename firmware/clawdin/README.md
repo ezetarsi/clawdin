@@ -18,6 +18,7 @@ xiaozhi sigue haciendo todo lo de voz (micrófono, wake word, WebSocket con el s
 | `display/clawdin_face_display.*` | El `Display` de xiaozhi: tarea de dibujo, táctil, brillo, sensores, persistencia | Sí |
 | `drivers/qmi8658.*` | Lectura mínima del acelerómetro QMI8658 | Sí |
 | `ble/json_lite.*`, `ble/line_assembler.*`, `ble/buddy_protocol.*` | El protocolo "Hardware Buddy" de Claude Desktop (`BuddyLink`): JSON, líneas, fotos, permisos, acks | No |
+| `ble/byte_ring.h`, `ble/notify_chunker.h` | La cola de bytes entre NimBLE y `clawdin_ble` (con huecos: un pedazo perdido nunca se pega) y las notificaciones partidas al MTU | No |
 | `ble/pairing_overlay.*` | El cartel con la clave de emparejamiento | No |
 | `ble/buddy_ble.*` | La capa BLE con NimBLE (servicio Nordic UART, seguridad, tareas, NVS) | Sí |
 | `boards/clawdin-amoled-1.75/` | La placa de xiaozhi para Clawdin (`config.h`, `config.json`, el `.cc`) | Sí |

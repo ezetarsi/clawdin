@@ -67,7 +67,7 @@ struct StringInfo {
     size_t full_length = 0;    // bytes que tendría la copia entera
     bool truncated = false;    // no entró entero en `out`
     bool has_nul = false;      // traía \u0000 (se escribió como '?')
-    bool has_control = false;  // traía caracteres de control que no son \t, \n ni \r
+    bool has_control = false;  // traía caracteres de control (C0 salvo \t, \n y \r; DEL; C1), escapados o crudos
 };
 
 // Decodifica un string JSON a UTF-8 en `out` (siempre termina en cero).
