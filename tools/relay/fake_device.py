@@ -4,7 +4,8 @@ Hace lo mismo que firmware/clawdin/relay (RelayCore) del lado de MQTT:
 se conecta con su última voluntad (presence offline, retenida), publica
 presence online, escucha req y evt, verifica firma, hora y nonce, y contesta
 cada pedido con la decisión que dé `policy`. Como el director, un pedido
-destructivo nunca sale "approved": sale "needs_pc".
+destructivo (o que no entra en el cartel) nunca sale "approved": sale
+"needs_pc". Con BLE contesta "needs_pc" enseguida, sin mostrarlo.
 
 Lo usan los tests (tools/relay/tests) y `clawdin_relay.py --self-test`.
 """
@@ -16,6 +17,7 @@ import time
 from typing import Callable
 
 import relay_protocol as rp
+from clawdin_relay import fits_banner
 from destructive_command import prompt_needs_pc
 from mqtt_min import MiniMqtt
 
@@ -105,7 +107,10 @@ class FakeDevice:
                 continue
             if data["type"] == "evt":
                 self.events.append(data)
-            elif data["type"] == "req" and not self.ble:
+            elif data["type"] == "req" and self.ble:
+                # Como RelayCore con BLE: no lo muestra y la PC vuelve al cuadro ya.
+                self._publish_decision(data, "needs_pc")
+            elif data["type"] == "req":
                 self.requests.append(data)
                 threading.Thread(target=self._answer, args=(data,), daemon=True).start()
 
@@ -115,8 +120,12 @@ class FakeDevice:
         outcome = self.policy(req)
         if outcome is None:
             return
-        if outcome == "approved" and prompt_needs_pc(req["tool"], req["hint"]):
-            outcome = "needs_pc"  # como GestureDirector::Approve
+        if outcome == "approved" and (prompt_needs_pc(req["tool"], req["hint"])
+                                      or not fits_banner(req["tool"], req["hint"])):
+            outcome = "needs_pc"  # como GestureDirector::Approve (y RelayBuddyAdapter)
+        self._publish_decision(req, outcome)
+
+    def _publish_decision(self, req: dict, outcome: str) -> None:
         payload, fields = rp.build(self.key, self.topics["dec"], "dec",
                                    {"ref": req["id"], "outcome": outcome}, now=self.clock())
         self.decisions.append(fields)

@@ -10,10 +10,17 @@
 //   director decision for "r-<id>" -> publish dec {ref, outcome}, ClearPrompt
 //   evt needs / done               -> NeedsYou / TurnDone
 //   evt cancel {ref}               -> ClearPrompt (the PC stopped waiting)
-//   BLE link to Claude Desktop up  -> presence {ble: true}; requests are
-//                                     ignored and an open relay prompt is closed
+//   BLE link to Claude Desktop up  -> presence {ble: true}; an open relay prompt
+//                                     is dropped without touching the director
+//                                     (HandOver); notices are ignored and each
+//                                     request gets "needs_pc" right away (the
+//                                     PC may have read a stale presence)
 //   connected                      -> presence {online: true} (retained); the
-//                                     LWT (PresencePayload(false)) says offline
+//                                     LWT (PresencePayload(false)) says offline;
+//                                     published again 5 s later and every 5 min
+//                                     (a late LWT from a broker takeover must
+//                                     not leave the device "offline")
+//   req whose text has a NUL       -> "needs_pc" (the director would cut it)
 //
 // Never approves anything by itself: the outcome is whatever the director
 // decided (ring, swipe, BOOT, timeout, needs_pc).
@@ -30,6 +37,9 @@ namespace relay {
 constexpr const char kPromptPrefix[] = "r-";
 // Safety net if the director never answers (its own timeout is 30 s).
 constexpr uint32_t kPromptSafetyMs = 40000;
+// Retained presence again after connecting, and then every few minutes.
+constexpr uint32_t kPresenceRecheckMs = 5000;
+constexpr uint32_t kPresenceRefreshMs = 5 * 60 * 1000;
 
 class RelaySink {
 public:
@@ -40,6 +50,9 @@ public:
     virtual void ClearPrompt() = 0;
     virtual void NeedsYou() = 0;
     virtual void TurnDone() = 0;
+    // The BLE layer took the display: forget the relay's prompt and notice
+    // without sending anything to the director.
+    virtual void HandOver() {}
 };
 
 struct RelayStats {
@@ -80,7 +93,7 @@ public:
 private:
     void PublishDecision(const std::string& ref, const char* outcome, int64_t now_utc);
     void PublishPresence(int64_t now_utc);
-    void Close();
+    void Close(bool notify_display = true);
 
     HmacFn hmac_;
     RandomFn random_;
@@ -96,6 +109,10 @@ private:
     std::string req_id_;
     std::string prompt_id_;
     uint32_t opened_ms_ = 0;
+
+    bool presence_clock_ = false;  // presence_ms_ is set (first Tick after connecting)
+    uint32_t presence_ms_ = 0;
+    uint32_t presence_wait_ms_ = kPresenceRecheckMs;
 
     RelayStats stats_;
 };

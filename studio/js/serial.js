@@ -113,12 +113,40 @@ export function cleanLine(text) {
 
 // La línea que configura el relay de Claude Code (docs/relay.md) lleva la clave
 // del broker y la clave HMAC: nunca se muestra ni se guarda entera, tampoco el
-// eco que devuelve la placa. El JSON en base64 siempre empieza con "eyJ" ('{"').
+// eco que devuelve la placa. El JSON en base64 siempre empieza con "eyJ" ('{"'),
+// pero el eco puede llegar en pedazos (un \r suelto, el redibujado de la
+// consola, el pedazo que se muestra a los 300 ms): por eso también se oculta
+// cualquier pedazo de 8 o más caracteres de un base64 que se mandó (`sent`) y
+// cualquier tira larga que parezca base64 (mayúsculas, minúsculas y números).
 const SECRET_COMMAND_RE = /(clawdin-relay-config)\s+\S+/g;
 const SECRET_BASE64_RE = /eyJ[A-Za-z0-9+/=]{20,}/g;
+const BASE64_RUN_RE = /[A-Za-z0-9+/=]{8,}/g;
+const FRAGMENT = 8;
 
-export function maskSecrets(text) {
-  return String(text).replace(SECRET_COMMAND_RE, '$1 (oculto)').replace(SECRET_BASE64_RE, '(oculto)');
+function looksLikeBase64(run) {
+  return run.length >= 24 && /[A-Z]/.test(run) && /[a-z]/.test(run) && /[0-9]/.test(run);
+}
+
+function isFragmentOf(run, secrets) {
+  for (const secret of secrets) {
+    for (let i = 0; i + FRAGMENT <= run.length; i++) {
+      if (secret.includes(run.slice(i, i + FRAGMENT))) return true;
+    }
+  }
+  return false;
+}
+
+export function maskSecrets(text, sent = []) {
+  return String(text)
+    .replace(SECRET_COMMAND_RE, '$1 (oculto)')
+    .replace(SECRET_BASE64_RE, '(oculto)')
+    .replace(BASE64_RUN_RE, (run) => (looksLikeBase64(run) || isFragmentOf(run, sent) ? '(oculto)' : run));
+}
+
+/** El base64 de una línea "clawdin-relay-config <base64>", o null. */
+export function secretOf(line) {
+  const m = /clawdin-relay-config\s+(\S+)/.exec(String(line));
+  return m ? m[1] : null;
 }
 
 /** Nivel de un log de ESP-IDF ("E (1234) tag: ...") o de un cuelgue. */
@@ -144,6 +172,8 @@ export class SerialMonitor {
     this.maxLines = maxLines;
     this.now = now;
     this.idleFlushMs = idleFlushMs;
+    // Lo secreto que se mandó a la placa: sólo en memoria, para ocultar su eco.
+    this.sentSecrets = [];
     this.lines = [];
     this.pendingLines = [];
     this.paused = false;
@@ -286,6 +316,8 @@ export class SerialMonitor {
     if (this.state !== 'open' || !this.port?.writable) throw new Error('La consola no está conectada.');
     const line = String(text).replace(/[\r\n]+/g, ' ').trim();
     if (!line) return false;
+    const secret = secretOf(line);
+    if (secret && !this.sentSecrets.includes(secret)) this.sentSecrets.push(secret);
     const writer = this.port.writable.getWriter();
     try {
       await writer.write(new TextEncoder().encode(`${line}\r\n`));
@@ -325,7 +357,7 @@ export class SerialMonitor {
   _addLines(texts, level = null) {
     const time = this.now();
     const entries = texts.map((text) => {
-      const clean = maskSecrets(cleanLine(text));
+      const clean = maskSecrets(cleanLine(text), this.sentSecrets);
       return { text: clean, level: level ?? logLevel(clean), time };
     });
     this.lines.push(...entries);

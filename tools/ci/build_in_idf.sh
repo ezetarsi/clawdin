@@ -98,6 +98,14 @@ for file in build/merged-binary.bin build/xiaozhi.bin build/project_description.
 done
 
 grep -q "^$BOARD_SYMBOL=y" sdkconfig || die "sdkconfig no tiene la placa $VARIANT seleccionada ($BOARD_SYMBOL)"
+# Relay de Claude Code (docs/relay.md): se configura por la consola del USB-C,
+# que sólo lee con USB-Serial-JTAG como consola primaria; y sin esp-mqtt
+# compila pero no se conecta nunca. Ninguna de las dos tiene que salir así.
+grep -q "^CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y" sdkconfig ||
+    die "sdkconfig no tiene CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y: la consola del relay no leería el USB"
+if grep -q "the relay is built without MQTT" "$LOG"; then
+    die "el relay se compiló sin esp-mqtt (mqtt_client.h): sumá mqtt a los requisitos de main"
+fi
 # La versión que el aparato informa (y compara) en el OTA sale de PROJECT_VER.
 if [ -n "$EXPECTED_VERSION" ]; then
     built_version="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["project_version"])' build/project_description.json)"

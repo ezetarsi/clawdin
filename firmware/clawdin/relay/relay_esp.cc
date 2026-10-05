@@ -82,7 +82,9 @@ void EspRandom(uint8_t* out, size_t len) { esp_fill_random(out, len); }
 // xiaozhi sets the system clock to LOCAL time from its OTA server (server_time
 // plus timezone_offset), and the director relies on that. The relay needs UTC
 // for the ±60 s window, so it keeps its own offset against esp_timer from one
-// SNTP request, without touching the system clock.
+// SNTP request, without touching the system clock. The request carries a
+// random transmit timestamp that the server must echo as the originate
+// timestamp: a forged reply from someone on the same network has to guess it.
 bool QueryNtp(const char* host, int64_t* unix_s) {
     addrinfo hints = {};
     hints.ai_family = AF_INET;
@@ -99,11 +101,13 @@ bool QueryNtp(const char* host, int64_t* unix_s) {
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     uint8_t packet[48] = {};
     packet[0] = 0x23;  // LI 0, version 4, mode 3 (client)
+    esp_fill_random(packet + 40, 8);  // transmit timestamp: a nonce, echoed back
     bool ok = false;
     if (sendto(sock, packet, sizeof(packet), 0, res->ai_addr, res->ai_addrlen) == static_cast<ssize_t>(sizeof(packet))) {
         uint8_t reply[48];
         const ssize_t n = recv(sock, reply, sizeof(reply), 0);
-        if (n >= 48 && (reply[0] & 0x07) == 4 && reply[1] != 0) {  // server mode, stratum set
+        // Server mode, stratum set, and our transmit timestamp as its originate.
+        if (n >= 48 && (reply[0] & 0x07) == 4 && reply[1] != 0 && std::memcmp(reply + 24, packet + 40, 8) == 0) {
             const uint32_t secs = (uint32_t(reply[40]) << 24) | (uint32_t(reply[41]) << 16) |
                                   (uint32_t(reply[42]) << 8) | uint32_t(reply[43]);
             const int64_t unix_time = int64_t(secs) - 2208988800LL;  // NTP era 0 -> Unix
@@ -200,15 +204,13 @@ public:
 
     bool configured() const { return configured_; }
 
-    bool QueueDecision(const char* prompt_id, const char* outcome) {
-        if (!configured_) return true;  // nobody is waiting for it
+    void QueueDecision(const char* prompt_id, const char* outcome) {
         PendingDecision d = {};
         std::snprintf(d.prompt_id, sizeof(d.prompt_id), "%s", prompt_id);
         std::snprintf(d.outcome, sizeof(d.outcome), "%s", outcome != nullptr ? outcome : "");
         if (decisions_ == nullptr || xQueueSend(decisions_, &d, 0) != pdTRUE) {
             ESP_LOGW(TAG, "Cola de decisiones llena: %s se pierde (la PC pregunta sola a los 33 s)", prompt_id);
         }
-        return true;
     }
 
     int64_t UtcNow() const {
@@ -242,10 +244,13 @@ public:
         for (;;) {
             PendingDecision d;
             const bool got = decisions_ != nullptr && xQueueReceive(decisions_, &d, pdMS_TO_TICKS(1000)) == pdTRUE;
+            // Outside mutex_: the BLE layer may take its own locks (no lock order
+            // between the two modules). It must not block (relay_esp.h).
+            const bool ble = clawdin_buddy_ble_connected();
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 if (got) core_.OnApprovalDecision(d.prompt_id, d.outcome, UtcNow());
-                core_.SetBleLink(clawdin_buddy_ble_connected(), UtcNow());
+                core_.SetBleLink(ble, UtcNow());
                 core_.Tick(UtcNow(), NowMs());
             }
             FlushOutbox();
@@ -489,21 +494,29 @@ void RegisterCommand(const char* name, const char* help, esp_console_cmd_func_t 
     if (err != ESP_OK) ESP_LOGW(TAG, "No pude registrar el comando %s: %s", name, esp_err_to_name(err));
 }
 
-// A REPL on the console port (the USB of the board): the Studio's console
-// writes one line and gets the answer. If someone else already started the
-// console, only the commands are added to it.
+// A REPL on the PRIMARY console port: the Studio's console writes one line
+// and gets the answer. The board's config.json makes USB-Serial-JTAG (its
+// USB-C) the primary console: ESP-IDF only reads input there when it is the
+// primary one (as secondary it is output only, and its REPL API is not even
+// declared). With a UART console the REPL goes to the UART; with none, there
+// is no REPL. If someone else already started the console, only the commands
+// are added to it.
 void StartConsole() {
     esp_console_repl_t* repl = nullptr;
     esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
     repl_config.max_cmdline_length = 1024;
     repl_config.prompt = "clawdin>";
     repl_config.max_history_len = 0;  // the configuration line has secrets: no history
-#if defined(CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG) || defined(CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG)
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
     esp_console_dev_usb_serial_jtag_config_t hw_config = ESP_CONSOLE_DEV_USB_SERIAL_JTAG_CONFIG_DEFAULT();
     const esp_err_t err = esp_console_new_repl_usb_serial_jtag(&hw_config, &repl_config, &repl);
-#else
+#elif CONFIG_ESP_CONSOLE_UART_DEFAULT || CONFIG_ESP_CONSOLE_UART_CUSTOM
     esp_console_dev_uart_config_t hw_config = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
     const esp_err_t err = esp_console_new_repl_uart(&hw_config, &repl_config, &repl);
+#else
+    (void)repl_config;
+    const esp_err_t err = ESP_ERR_NOT_SUPPORTED;
+    ESP_LOGW(TAG, "Sin consola que lea: falta CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y en el config.json de la placa");
 #endif
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Consola ya iniciada o sin puerto (%s): sólo agrego los comandos", esp_err_to_name(err));
@@ -541,12 +554,16 @@ void Start(ClawdinFaceDisplay* display) {
 }  // namespace relay
 }  // namespace clawdin
 
+// The "r-" prompt ids belong to the relay only while it runs configured;
+// otherwise the decision goes on to the BLE layer like any other.
 extern "C" bool clawdin_relay_on_approval_decision(const char* prompt_id, const char* outcome) {
     using clawdin::relay::kPromptPrefix;
     if (prompt_id == nullptr || std::strncmp(prompt_id, kPromptPrefix, sizeof(kPromptPrefix) - 1) != 0) {
         return false;
     }
-    if (clawdin::relay::g_runtime != nullptr) clawdin::relay::g_runtime->QueueDecision(prompt_id, outcome);
+    clawdin::relay::Runtime* runtime = clawdin::relay::g_runtime;
+    if (runtime == nullptr || !runtime->configured()) return false;
+    runtime->QueueDecision(prompt_id, outcome);
     return true;
 }
 

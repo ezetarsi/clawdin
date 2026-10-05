@@ -9,11 +9,18 @@
 //   NeedsYou()                 -> heartbeat {waiting 1}: 'esperando' + "Te esperan en
 //                                 la compu" until it goes stale (45 s) or is cleared
 //   TurnDone()                 -> OnBuddyTurnCompleted ('tarea_lista') + clear
+//   HandOver()                 -> nothing on the director (the BLE layer owns it now);
+//                                 forgets the relay's prompt and notice
+//
+// What the device approves is at most what it shows: the director prints the
+// prompt as "<tool>: <hint>" on ONE banner line. A prompt that does not fit
+// goes with pc_destructive set, so the ring answers needs_pc ("En la compu").
 //
 // Pure C++17 (no ESP-IDF): the target is the face display on the device and a
 // GestureDirector with a fake clock in the host tests.
 #pragma once
 
+#include <cstddef>
 #include <functional>
 #include <string>
 
@@ -22,6 +29,17 @@
 
 namespace clawdin {
 namespace relay {
+
+// Characters of "<tool>: <hint>" that fit in the director's one-line banner
+// (ClawdinFaceDisplay: BannerStyle defaults, scale 2, y_top 248) with the
+// pixel orbit moving it up to 2 px: 35 at y_top 250. test_relay.cc checks it
+// against AddBanner, and tools/relay/clawdin_relay.py (BANNER_MAX_CHARS)
+// against this line.
+constexpr size_t kBannerMaxChars = 35;
+
+// True if the director would show "<tool>: <hint>" whole on its banner line
+// (counted in UTF-8 code points: each one folds to at most one character).
+bool FitsBanner(const std::string& tool, const std::string& hint);
 
 class BuddyTarget {
 public:
@@ -42,6 +60,7 @@ public:
     void ClearPrompt() override;
     void NeedsYou() override;
     void TurnDone() override;
+    void HandOver() override;
 
 private:
     void Send();

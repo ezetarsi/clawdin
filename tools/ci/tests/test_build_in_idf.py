@@ -36,7 +36,7 @@ pytestmark = [
 
 FAKE_IDF_PY = r'''
 """idf.py de mentira para los tests de tools/ci (ver test_build_in_idf.py)."""
-import json, re, struct, sys
+import json, os, re, struct, sys
 from pathlib import Path
 
 args = sys.argv[1:]
@@ -92,6 +92,9 @@ if command == ["reconfigure"]:
     Path("sdkconfig").write_text("".join(f"{k}={v}\n" for k, v in values.items()), encoding="utf-8")
     (build / "CMakeCache.txt").write_text(f"IDF_TARGET:STRING={target}\n", encoding="utf-8")
 elif command == ["build"]:
+    if os.environ.get("FAKE_IDF_NO_MQTT"):  # como el #pragma message de relay_esp.cc
+        print("relay_esp.cc:40:9: warning: Clawdin relay: mqtt_client.h (esp-mqtt) not found, "
+              "the relay is built without MQTT [-W#pragma-messages]")
     version = project_version()
     (build / "xiaozhi.bin").write_bytes(app_image(version))
     (build / "project_description.json").write_text(json.dumps({
@@ -179,6 +182,7 @@ def test_sdkconfig_has_board_language_and_ota_url(built):
     assert "CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75=y" in sdkconfig
     assert "CONFIG_LANGUAGE_ES_ES=y" in sdkconfig
     assert "CONFIG_USE_DEVICE_AEC=y" in sdkconfig
+    assert "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y" in sdkconfig  # la consola del relay (docs/relay.md)
     assert f'CONFIG_OTA_URL="{OTA_URL}"' in sdkconfig
     fragment = (TREE / "build" / "xiaozhi-build.sdkconfig.defaults").read_text(encoding="utf-8")
     assert "CONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75=y" in fragment
@@ -242,3 +246,11 @@ def test_the_c_variant_builds_from_its_own_board_folder(built, fake_idf, isolate
         assert meta["files"]["app"]["path"] == f"clawdin-amoled-1.75c_{VERSION}.bin"
     finally:
         assert run_build(fake_idf).returncode == 0
+
+
+def test_build_in_idf_rejects_a_relay_without_mqtt(built, fake_idf):
+    """Si mqtt_client.h no llegó al build, el relay no se conectaría nunca: no sale así."""
+    proc, _ = built
+    assert proc.returncode == 0
+    again = run_build(fake_idf, {"FAKE_IDF_NO_MQTT": "1"})
+    assert again.returncode != 0 and "sin esp-mqtt" in again.stderr

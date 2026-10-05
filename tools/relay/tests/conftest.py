@@ -74,5 +74,12 @@ def clawdin_home(tmp_path, monkeypatch) -> Path:
     return home / ".clawdin"
 
 
+@pytest.fixture(autouse=True)
+def interactive_session(monkeypatch):
+    """Que el relay no se apague solo porque los tests corren adentro de Claude Code (-p, SDK)."""
+    monkeypatch.delenv("CLAWDIN_RELAY", raising=False)
+    monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
+
+
 def pytest_configure(config):
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")

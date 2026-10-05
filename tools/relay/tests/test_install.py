@@ -47,9 +47,12 @@ def test_prints_the_hooks_block_and_does_not_touch_claude_settings(clawdin_home,
     assert perm["args"][0].endswith("clawdin_relay.py")
     assert perm["timeout"] >= 45  # 33 s de espera más la conexión
     assert "async" not in perm  # el permiso SÍ tiene que esperar
+    assert perm["timeout"] == cr.HOOK_TIMEOUT_S > cr.WATCHDOG_S["permission"] > cr.HOOK_BUDGET_S
     for name, mode in (("Notification", "notification"), ("Stop", "stop")):
         entry = hooks[name][0]["hooks"][0]
         assert entry["args"][-1] == mode and entry["async"] is True
+        # Con "async" Claude Code no aplica "timeout": no se pone para no mentir.
+        assert "timeout" not in entry
     home = clawdin_home.parent
     assert not (home / ".claude").exists()
 
@@ -86,6 +89,22 @@ def test_device_line_cli_reads_the_password_from_stdin(clawdin_home):
     line = proc.stdout.strip().splitlines()[-1]
     assert line.startswith("clawdin-relay-config ")
     assert json.loads(base64.b64decode(line.split(" ")[1]))["pass"] == "secreta"
+
+
+def test_no_key_is_written_if_permissions_cannot_be_restricted(clawdin_home, monkeypatch, capsys):
+    monkeypatch.setattr(ir, "restrict_permissions", lambda path, out=print: False)
+    assert ir.main([]) == 1
+    assert not (clawdin_home / "relay.json").exists()
+    assert "no escribí la clave" in capsys.readouterr().out
+
+
+def test_board_console_is_usb_serial_jtag_primary():
+    """La REPL del relay lee del USB-C sólo si USB-Serial-JTAG es la consola PRIMARIA (ESP-IDF 6.1)."""
+    boards = RELAY.parents[1] / "firmware" / "clawdin" / "boards"
+    for board in ("clawdin-amoled-1.75", "clawdin-amoled-1.75c"):
+        config = json.loads((boards / board / "config.json").read_text(encoding="utf-8"))
+        for build in config["builds"]:
+            assert "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y" in build["sdkconfig_append"], board
 
 
 def test_hook_python_prefers_the_system_interpreter():

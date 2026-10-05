@@ -17,10 +17,16 @@
 //   2. The board's approval callback first offers each decision to
 //      clawdin_relay_on_approval_decision(); if it returns true the prompt
 //      was a relay prompt ("r-...") and it does not go to the BLE layer.
+//      Prompt ids starting with "r-" are the relay's namespace: the BLE
+//      layer must not use them (Claude Desktop's ids never do).
 // And one for the BLE layer, when it exists:
 //   3. It defines bool clawdin_buddy_ble_connected(void) (weak here, false):
 //      while it returns true the relay publishes presence {ble: true}, the PC
-//      hook sends nothing and the relay ignores requests and notices.
+//      hook sends nothing and the relay ignores notices (and answers each
+//      request "needs_pc" without showing it). Called once a second from the
+//      relay task, outside the relay's locks: it must not block.
+// The console REPL needs USB-Serial-JTAG as the PRIMARY console
+// (CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y in the board's config.json).
 #pragma once
 
 namespace clawdin {
@@ -35,7 +41,8 @@ void Start(ClawdinFaceDisplay* display);
 }  // namespace relay
 }  // namespace clawdin
 
-// Hook 2: true if the prompt belonged to the relay (handled here).
+// Hook 2: true if the prompt belonged to the relay (handled here): an "r-..."
+// id while the relay is configured.
 extern "C" bool clawdin_relay_on_approval_decision(const char* prompt_id, const char* outcome);
 
 // Hook 3: defined (strong) by the BLE buddy layer; the weak default says false.

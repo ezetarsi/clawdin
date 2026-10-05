@@ -34,7 +34,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from clawdin_relay import ConfigError, config_path, home_dir, load_config  # noqa: E402
+from clawdin_relay import HOOK_TIMEOUT_S, ConfigError, config_path, home_dir, load_config  # noqa: E402
 
 EXAMPLE = HERE / "relay.example.json"
 HOOK = HERE / "clawdin_relay.py"
@@ -53,19 +53,23 @@ def hook_python() -> str:
 
 
 def hooks_block(python: str, script: str) -> dict:
-    def hook(mode: str, timeout: int, run_async: bool = False) -> dict:
-        entry = {"type": "command", "command": python, "args": [script, mode], "timeout": timeout}
+    def hook(mode: str, timeout: int | None = None, run_async: bool = False) -> dict:
+        entry = {"type": "command", "command": python, "args": [script, mode]}
+        if timeout is not None:
+            entry["timeout"] = timeout
         if run_async:
             entry["async"] = True
         return entry
 
     return {
         "hooks": {
-            # 33 s esperando a Clawdin + conexión: 60 s de margen.
-            "PermissionRequest": [{"matcher": "*", "hooks": [hook("permission", 60)]}],
-            # Avisos: en segundo plano, no frenan a Claude Code.
-            "Notification": [{"matcher": "*", "hooks": [hook("notification", 20, True)]}],
-            "Stop": [{"hooks": [hook("stop", 20, True)]}],
+            # El relay entra en 50 s (conexión + 33 s esperando a Clawdin) y se
+            # corta solo a los 57: 60 s de timeout.
+            "PermissionRequest": [{"matcher": "*", "hooks": [hook("permission", HOOK_TIMEOUT_S)]}],
+            # Avisos: en segundo plano, no frenan a Claude Code. Con "async"
+            # Claude Code no aplica "timeout": el hook se corta solo a los 30 s.
+            "Notification": [{"matcher": "*", "hooks": [hook("notification", run_async=True)]}],
+            "Stop": [{"hooks": [hook("stop", run_async=True)]}],
         }
     }
 
@@ -95,9 +99,12 @@ def create_config(path: Path, out=print) -> dict:
     path.parent.mkdir(parents=True, exist_ok=True)
     if os.name != "nt":
         path.parent.chmod(0o700)
-    # Se crea vacío, se restringe y recién después se escribe la clave.
+    # Se crea vacío, se restringe y recién después se escribe la clave. Si no
+    # se pudo restringir, la clave no se escribe.
     path.touch(exist_ok=False)
-    restrict_permissions(path, out)
+    if not restrict_permissions(path, out):
+        path.unlink(missing_ok=True)
+        raise ConfigError(f"no pude dejar {path} legible sólo para tu usuario: no escribí la clave")
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return data
 
@@ -154,7 +161,11 @@ def main(argv: list[str] | None = None) -> int:
     if path.exists():
         print(f"Ya existe {path}: no lo toco.")
     else:
-        create_config(path)
+        try:
+            create_config(path)
+        except ConfigError as exc:
+            print(f"No pude crear la configuración: {exc}")
+            return 1
         print(f"Creé {path} con una clave HMAC y un id de aparato nuevos.")
         print("Completá broker.host, broker.username y broker.password (los del usuario de la PC en tu broker).")
     try:

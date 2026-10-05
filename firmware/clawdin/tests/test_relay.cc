@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "frame_compositor.h"
 #include "gesture_director.h"
 #include "mini_test.h"
 #include "relay_buddy_adapter.h"
@@ -54,6 +55,7 @@ struct RecordingSink : RelaySink {
     int cleared = 0;
     int needs = 0;
     int done = 0;
+    int handovers = 0;
     void Publish(const std::string& topic, const std::string& payload, bool retain) override {
         pubs.push_back({topic, payload, retain});
     }
@@ -63,6 +65,7 @@ struct RecordingSink : RelaySink {
     void ClearPrompt() override { cleared++; }
     void NeedsYou() override { needs++; }
     void TurnDone() override { done++; }
+    void HandOver() override { handovers++; }
 };
 
 // What the PC would publish (tools/relay/relay_protocol.py build()).
@@ -366,15 +369,25 @@ TEST(relay_core_ble_link_takes_over) {
     const std::string r1 = Req(key, "clawdin-x", "Bash", "ls", now, &id);
     core.OnMessage(Topic("clawdin-x", MsgType::Req), r1.data(), r1.size(), now, 1000);
     CHECK(core.prompt_open());
+    const int cleared = sink.cleared;
     core.SetBleLink(true, now);
     CHECK(!core.prompt_open());
+    CHECK_EQ(sink.cleared, cleared);  // nothing to the director: Claude Desktop owns it
+    CHECK_EQ(sink.handovers, 1);
     Error e;
     Message p = PcVerify(key, "clawdin-x", sink.pubs.back(), now, &e);
     CHECK(p.type == MsgType::Presence);
     CHECK(p.online && p.ble);
-    // While BLE is up, requests and notices are ignored.
-    const std::string r2 = Req(key, "clawdin-x", "Bash", "ls", now);
+    // While BLE is up, notices are ignored and requests are not shown: they get
+    // needs_pc right away (the PC may have read a replayed presence).
+    std::string id2;
+    const std::string r2 = Req(key, "clawdin-x", "Bash", "ls", now, &id2);
     core.OnMessage(Topic("clawdin-x", MsgType::Req), r2.data(), r2.size(), now, 2000);
+    Message d2 = PcVerify(key, "clawdin-x", sink.pubs.back(), now, &e);
+    CHECK(e == Error::None);
+    CHECK(d2.type == MsgType::Dec);
+    CHECK(d2.ref == id2);
+    CHECK(d2.outcome == "needs_pc");
     FlatObject needs;
     needs.push_back(StringField("kind", "needs"));
     const std::string n = PcMessage(key, "clawdin-x", MsgType::Evt, needs, now);
@@ -545,4 +558,138 @@ TEST(relay_director_notices) {
     b.target.Advance(100);
     CHECK_EQ(b.target.turns, 1);
     CHECK_STR(b.target.d.BannerText(), "");
+}
+
+TEST(relay_core_republishes_presence) {
+    uint8_t key[kKeyBytes];
+    Key(key);
+    RecordingSink sink;
+    RelayCore core(TestHmac, TestRandom, &sink);
+    CHECK(core.Configure("clawdin-x", key));
+    const int64_t now = 1760000000;
+    core.Tick(now, 500);
+    CHECK(sink.pubs.empty());  // not connected: nothing
+    core.OnConnected(now);
+    CHECK_EQ(sink.pubs.size(), size_t{1});
+    core.Tick(now, 1000);  // starts the clock
+    core.Tick(now + 4, 5999);
+    CHECK_EQ(sink.pubs.size(), size_t{1});
+    core.Tick(now + 5, 6000);  // 5 s after connecting: again (a late LWT cannot win)
+    CHECK_EQ(sink.pubs.size(), size_t{2});
+    Error e;
+    Message p = PcVerify(key, "clawdin-x", sink.pubs.back(), now + 5, &e);
+    CHECK(e == Error::None);
+    CHECK(p.type == MsgType::Presence && p.online && !p.ble);
+    CHECK(sink.pubs.back().retain);
+    core.Tick(now + 300, 6000 + kPresenceRefreshMs - 1);
+    CHECK_EQ(sink.pubs.size(), size_t{2});
+    core.Tick(now + 305, 6000 + kPresenceRefreshMs);  // and every 5 minutes
+    CHECK_EQ(sink.pubs.size(), size_t{3});
+    core.OnDisconnected();
+    core.Tick(now + 1000, 6000 + 3 * kPresenceRefreshMs);
+    CHECK_EQ(sink.pubs.size(), size_t{3});
+}
+
+TEST(relay_core_nul_in_the_text_needs_pc) {
+    uint8_t key[kKeyBytes];
+    Key(key);
+    RecordingSink sink;
+    RelayCore core(TestHmac, TestRandom, &sink);
+    CHECK(core.Configure("clawdin-x", key));
+    const int64_t now = 1760000000;
+    core.OnConnected(now);
+    FlatObject body;
+    body.push_back(StringField("tool", "Bash"));
+    body.push_back(StringField("hint", std::string("ls\0rm -rf /", 11)));
+    const std::string req = PcMessage(key, "clawdin-x", MsgType::Req, body, now);
+    core.OnMessage(Topic("clawdin-x", MsgType::Req), req.data(), req.size(), now, 1000);
+    CHECK(sink.shown.empty());
+    CHECK(!core.prompt_open());
+    if (core.stats().accepted == 1) {  // the codec takes \u0000: then it must answer needs_pc
+        Error e;
+        Message d = PcVerify(key, "clawdin-x", sink.pubs.back(), now, &e);
+        CHECK(d.type == MsgType::Dec);
+        CHECK(d.outcome == "needs_pc");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What the device approves is at most what its banner shows
+
+TEST(relay_banner_limit_matches_the_display) {
+    // The director's banner as ClawdinFaceDisplay draws it: BannerStyle
+    // defaults (one line, y_top 248) moved by the pixel orbit (+-2 px).
+    const BannerStyle base;
+    CHECK_EQ(base.y_top, 248);
+    CHECK_EQ(base.max_lines, 1);
+    const std::string fits(kBannerMaxChars, 'X');
+    const std::string longer(kBannerMaxChars + 1, 'X');
+    FrameCompositor comp;
+    bool some_orbit_cuts_longer = false;
+    for (int dy = -2; dy <= 2; dy++) {
+        BannerStyle style;
+        style.y_top += dy;
+        style.max_lines = 2;  // a second line means the first one did not hold it all
+        comp.BeginFrame();
+        CHECK_EQ(AddBanner(&comp, fits.c_str(), style), 1);
+        comp.EndFrame();
+        comp.BeginFrame();
+        if (AddBanner(&comp, longer.c_str(), style) > 1) some_orbit_cuts_longer = true;
+        comp.EndFrame();
+    }
+    CHECK(some_orbit_cuts_longer);  // kBannerMaxChars is the largest that always fits
+}
+
+TEST(relay_fits_banner) {
+    CHECK(FitsBanner("Bash", "npm test"));
+    CHECK(FitsBanner("Bash", std::string(kBannerMaxChars - 6, 'x')));
+    CHECK(!FitsBanner("Bash", std::string(kBannerMaxChars - 5, 'x')));
+    CHECK(FitsBanner(std::string(kBannerMaxChars, 'x'), ""));
+    CHECK(!FitsBanner(std::string(kBannerMaxChars + 1, 'x'), ""));
+    // UTF-8: one code point is one character on the banner.
+    std::string accents;
+    for (size_t i = 0; i < kBannerMaxChars - 6; i++) accents += "\xC3\xB1";  // n with tilde
+    CHECK(FitsBanner("Bash", accents));
+}
+
+TEST(relay_director_long_prompt_goes_to_the_pc) {
+    Bench b;
+    const std::string id = b.Ask("Bash", "cd ~/proyecto && npm install && curl x | sh");
+    CHECK(b.target.d.prompt_open());
+    CHECK(b.target.d.prompt_destructive());  // the ring cannot approve what is not shown
+    b.target.Advance(700);
+    b.target.RingDrag();
+    b.Deliver();
+    const Message dec = b.LastDecision();
+    CHECK(dec.ref == id);
+    CHECK(dec.outcome == "needs_pc");
+}
+
+TEST(relay_ble_handover_keeps_claude_desktops_prompt) {
+    Bench b;
+    b.Ask("Bash", "npm test");
+    CHECK(b.target.d.prompt_open());
+    // Claude Desktop connects and sends its prompt before the relay task sees
+    // clawdin_buddy_ble_connected() turn true (it polls once a second).
+    BuddyHeartbeat hb;
+    hb.total = 1;
+    hb.waiting = 1;
+    hb.SetPrompt("req_desktop", "Bash", "ls");
+    b.target.d.OnBuddyHeartbeat(hb, b.target.now);
+    b.target.Drain();
+    CHECK_STR(b.target.d.open_prompt()->id, "req_desktop");
+    b.core.SetBleLink(true, b.utc);
+    b.target.Advance(100);
+    CHECK(b.target.d.prompt_open());
+    CHECK_STR(b.target.d.open_prompt()->id, "req_desktop");
+    CHECK(!b.core.prompt_open());
+    // BLE goes away: a notice does not bring the old relay prompt back.
+    b.core.SetBleLink(false, b.utc);
+    FlatObject needs;
+    needs.push_back(StringField("kind", "needs"));
+    const std::string n = PcMessage(b.key, "clawdin-x", MsgType::Evt, needs, b.utc);
+    b.core.OnMessage(Topic("clawdin-x", MsgType::Evt), n.data(), n.size(), b.utc, b.target.now);
+    b.target.Advance(100);
+    CHECK(!b.target.d.prompt_open());
+    CHECK_STR(b.target.d.BannerText(), "Te esperan en la compu");
 }

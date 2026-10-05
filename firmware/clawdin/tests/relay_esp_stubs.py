@@ -6,8 +6,14 @@ crypto (HMAC), el bundle de certificados, esp_console (REPL por UART o por
 USB-Serial-JTAG), NVS, esp_netif y una cola de FreeRTOS. Firmas copiadas de
 los headers de ESP-IDF hasta donde las conocemos; no prueba que enlace.
 
-Además compila relay_esp.cc una segunda vez con la consola por USB-Serial-JTAG
-(lo que usa la placa por su USB-C) y otra sin mqtt_client.h (el plan B).
+Las APIs de la REPL llevan los mismos #if que en ESP-IDF 6.1: la de
+USB-Serial-JTAG sólo existe con CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG (la consola
+primaria; como secundaria es sólo de salida) y la de UART sólo con
+CONFIG_ESP_CONSOLE_UART_DEFAULT o _CUSTOM. Por eso relay_esp.cc se compila
+además con la consola de la placa (USB-Serial-JTAG primaria, su config.json),
+con la de fábrica de ESP-IDF en el S3 (UART0 primaria + USB-Serial-JTAG
+secundaria) y sin mqtt_client.h (el plan B). La compilación de siempre no
+define ninguna consola (sin REPL).
 """
 
 from __future__ import annotations
@@ -235,13 +241,17 @@ typedef struct {
 } esp_console_dev_uart_config_t;
 #define ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT() \\
     { .channel = 0, .baud_rate = 115200, .tx_gpio_num = -1, .rx_gpio_num = -1 }
+#if CONFIG_ESP_CONSOLE_UART_DEFAULT || CONFIG_ESP_CONSOLE_UART_CUSTOM
 esp_err_t esp_console_new_repl_uart(const esp_console_dev_uart_config_t* dev_config,
                                     const esp_console_repl_config_t* repl_config, esp_console_repl_t** ret_repl);
+#endif
+#if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
 typedef struct { int dummy; } esp_console_dev_usb_serial_jtag_config_t;
 #define ESP_CONSOLE_DEV_USB_SERIAL_JTAG_CONFIG_DEFAULT() {}
 esp_err_t esp_console_new_repl_usb_serial_jtag(const esp_console_dev_usb_serial_jtag_config_t* dev_config,
                                                const esp_console_repl_config_t* repl_config,
                                                esp_console_repl_t** ret_repl);
+#endif
 esp_err_t esp_console_start_repl(esp_console_repl_t* repl);
 """,
     "nvs.h": """#pragma once
@@ -297,6 +307,9 @@ GLUE = os.path.join(CLAWDIN, "relay", "relay_esp.cc")
 def extra_variants(stubs_dir: str) -> list[tuple[str, list[str], list[str], bool]]:
     """(nombre, flags, fuentes, con el stub de esp-mqtt)."""
     return [
-        ("relay con la consola por USB-Serial-JTAG", ["-DCONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=1"], [GLUE], True),
-        ("relay sin esp-mqtt (plan B)", [], [GLUE], False),
+        ("relay con la consola de la placa (USB-Serial-JTAG primaria)",
+         ["-DCONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=1"], [GLUE], True),
+        ("relay con la consola de fábrica del S3 (UART0 + USB-Serial-JTAG secundaria)",
+         ["-DCONFIG_ESP_CONSOLE_UART_DEFAULT=1", "-DCONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=1"], [GLUE], True),
+        ("relay sin esp-mqtt (plan B)", ["-DCONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=1"], [GLUE], False),
     ]
