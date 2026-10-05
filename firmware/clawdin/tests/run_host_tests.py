@@ -34,10 +34,25 @@ SOURCES = [
     os.path.join(HERE, "test_compositor.cc"),
 ]
 
+# Relay MQTT (firmware/clawdin/relay, docs/relay.md): núcleo portable y los
+# vectores compartidos con tools/relay (gen_test_vectors.py los pasa a C++).
+GENERATED = os.path.join(OUT, "generated")
+SOURCES += [
+    os.path.join(CLAWDIN, "relay", "relay_codec.cc"),
+    os.path.join(CLAWDIN, "relay", "relay_protocol.cc"),
+    os.path.join(CLAWDIN, "relay", "relay_core.cc"),
+    os.path.join(CLAWDIN, "relay", "relay_config.cc"),
+    os.path.join(CLAWDIN, "relay", "relay_buddy_adapter.cc"),
+    os.path.join(HERE, "test_relay.cc"),
+    os.path.join(HERE, "test_destructive_vectors.cc"),
+]
+
 INCLUDES = [
     os.path.join(CLAWDIN, "director"),
     os.path.join(CLAWDIN, "render"),
     HERE,
+    os.path.join(CLAWDIN, "relay"),
+    GENERATED,
 ]
 
 
@@ -52,6 +67,9 @@ def face_sources() -> list[str]:
 
 def main() -> int:
     os.makedirs(OUT, exist_ok=True)
+    sys.path.insert(0, HERE)
+    import gen_test_vectors
+    gen_test_vectors.write_all(GENERATED)
     exe = os.path.join(OUT, "clawdin_host_tests.exe" if os.name == "nt" else "clawdin_host_tests")
     cmd = [sys.executable, "-m", "ziglang", "c++", "-std=c++17", "-O2", "-w"]
     srcs = list(SOURCES)

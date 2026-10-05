@@ -1,0 +1,59 @@
+// RelayBuddyAdapter: turns RelayCore's actions into the same calls the BLE
+// buddy layer makes (docs/arquitectura.md, section 4), so a relay prompt goes
+// through the director's normal permission path: 'esperando' with the tool's
+// icon, ring to approve, swipe/BOOT to deny, 30 s timeout, destructive
+// commands to the PC, and clawdin_on_approval_decision at the end.
+//
+//   ShowPrompt(id, tool, hint) -> heartbeat {total 1, waiting 1, prompt}
+//   ClearPrompt()              -> heartbeat without prompt (closes it on the director)
+//   NeedsYou()                 -> heartbeat {waiting 1}: 'esperando' + "Te esperan en
+//                                 la compu" until it goes stale (45 s) or is cleared
+//   TurnDone()                 -> OnBuddyTurnCompleted ('tarea_lista') + clear
+//
+// Pure C++17 (no ESP-IDF): the target is the face display on the device and a
+// GestureDirector with a fake clock in the host tests.
+#pragma once
+
+#include <functional>
+#include <string>
+
+#include "gesture_director.h"
+#include "relay_core.h"
+
+namespace clawdin {
+namespace relay {
+
+class BuddyTarget {
+public:
+    virtual ~BuddyTarget() = default;
+    virtual void Heartbeat(const BuddyHeartbeat& heartbeat) = 0;
+    virtual void TurnCompleted() = 0;
+};
+
+class RelayBuddyAdapter : public RelaySink {
+public:
+    using PublishFn = std::function<void(const std::string& topic, const std::string& payload, bool retain)>;
+
+    RelayBuddyAdapter(BuddyTarget* target, PublishFn publish)
+        : target_(target), publish_(std::move(publish)) {}
+
+    void Publish(const std::string& topic, const std::string& payload, bool retain) override;
+    void ShowPrompt(const char* prompt_id, const char* tool, const char* hint) override;
+    void ClearPrompt() override;
+    void NeedsYou() override;
+    void TurnDone() override;
+
+private:
+    void Send();
+
+    BuddyTarget* target_;
+    PublishFn publish_;
+    bool has_prompt_ = false;
+    std::string prompt_id_;
+    std::string tool_;
+    std::string hint_;
+    bool waiting_ = false;
+};
+
+}  // namespace relay
+}  // namespace clawdin

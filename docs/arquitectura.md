@@ -48,6 +48,7 @@ Cómo se mueven los datos entre el aparato, el servidor de voz, Clawdin Studio, 
 | `deploy` | `server/clawdin/deploy`, `deploy/` | Instala los puentes en el server, arma la config desde el `.env`, TLS, el Studio como otro servicio. |
 | Clawdin Studio (página) | `studio/` | La web que usás desde Chrome o Edge: instalar por USB (Web Serial + esptool-js), consola serie, subir versiones y elegir la del OTA, elegir la voz. Valida los builds antes de subirlos. |
 | Clawdin Studio (API) | `server/clawdin/studio_api` | Token, versiones de firmware (validación de las imágenes de ESP-IDF), qué versión se ofrece por OTA (`data/bin`), la voz activa (`settings.json`) y las muestras. Sirve también la página. |
+| Relay de Claude Code | `tools/relay`, `firmware/clawdin/relay` | Con Clawdin en el bolsillo: los permisos de Claude Code por un broker MQTT con TLS y HMAC, por el mismo camino de permisos del director; los destructivos y lo que no se decide en 30 s vuelven a la compu. Ver [relay.md](relay.md). |
 | CI del firmware | `.github/workflows`, `tools/ci` | Arma xiaozhi-esp32 con Clawdin, compila con ESP-IDF 6.1, pone la versión (`PROJECT_VER`) y la URL de OTA, y empaqueta la imagen completa, la app y `version.json`. |
 
 ## 1. Arranque y conexión

@@ -478,6 +478,13 @@ TARGETS = [
     os.path.join(CLAWDIN, "render", "pixel_font.cc"),
 ]
 
+# Relay MQTT (docs/relay.md): sus stubs (esp-mqtt, PSA, consola, NVS...) y sus fuentes.
+sys.path.insert(0, HERE)
+import relay_esp_stubs  # noqa: E402
+
+FILES.update(relay_esp_stubs.FILES)
+TARGETS += relay_esp_stubs.TARGETS
+
 
 def write_stubs() -> None:
     for rel, content in FILES.items():
@@ -503,7 +510,8 @@ def main() -> int:
         XIAOZHI_MAIN,
         os.path.join(XIAOZHI_MAIN, "display"),
         os.path.join(XIAOZHI_MAIN, "boards", "common"),
-    ]
+    ] + relay_esp_stubs.INCLUDES
+    mqtt_stub = ["-I", os.path.join(STUBS, relay_esp_stubs.MQTT_INCLUDE)]
     objdir = os.path.join(OUT, "esp_check_obj")
     os.makedirs(objdir, exist_ok=True)
     # zig does not handle -fsyntax-only well: compile to throwaway objects for a
@@ -517,6 +525,14 @@ def main() -> int:
     for inc in includes:
         base += ["-I", inc]
     failed = 0
+    for name, flags, sources, with_mqtt in relay_esp_stubs.extra_variants(STUBS):
+        print(f"== {name}")
+        for src in sources:
+            obj = os.path.join(objdir, "relay_variant.o")
+            rc = subprocess.run(base + (mqtt_stub if with_mqtt else []) + flags + [src, "-o", obj]).returncode
+            print(f"  {'OK   ' if rc == 0 else 'FALLO'} {os.path.relpath(src, CLAWDIN)}")
+            failed += rc != 0
+    base += mqtt_stub
     for variant, extra in (("con LVGL (estilo por defecto)", []),
                            ("sin LVGL (CONFIG_USE_EMOTE_MESSAGE_STYLE)",
                             ["-DCONFIG_USE_EMOTE_MESSAGE_STYLE=1"])):

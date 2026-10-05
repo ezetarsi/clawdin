@@ -56,7 +56,14 @@ export function renderConsolePage(support) {
     <div class="console-toolbar" role="toolbar" aria-label="Controles de la consola" data-region="toolbar"></div>
     <p class="console-status" data-region="status" role="status"></p>
     <div class="console-output" data-region="output" role="log" aria-live="off" aria-label="Salida de la placa" tabindex="0"></div>
+    <form class="console-send" data-region="send" autocomplete="off">
+      <label class="console-send-field">Mandar a la placa
+        <input type="password" name="line" data-key="send-line" spellcheck="false" autocomplete="off" placeholder="clawdin-relay-config …">
+      </label>
+      <button type="submit" class="btn" data-key="send">Mandar</button>
+    </form>
   </section>
+  <p class="hint">Mandar a la placa sirve para configurar el relay de Claude Code: pegá la línea que te da <code>install_relay.py --device-line</code> (ver docs/relay.md). Tiene claves: no se muestra y la consola la guarda oculta.</p>
   <p class="hint">Si la placa está en el modo descarga (después de usar BOOT), no escribe nada: desenchufala y volvela a enchufar. Para instalar firmware se cierra la consola sola, porque el puerto lo puede usar uno a la vez.</p>`;
 }
 
@@ -86,6 +93,7 @@ export function mount(root, ctx) {
   const toolbar = root.querySelector('[data-region="toolbar"]');
   const status = root.querySelector('[data-region="status"]');
   const output = root.querySelector('[data-region="output"]');
+  const sendForm = root.querySelector('[data-region="send"]');
   output.classList.toggle('show-ts', prefs.timestamps);
 
   const renderControls = () => {
@@ -98,6 +106,7 @@ export function mount(root, ctx) {
       supported: support.ok,
     }));
     status.textContent = statusText(monitor);
+    for (const el of sendForm.elements) el.disabled = monitor.state !== 'open';
   };
 
   // Las líneas se agregan de a tandas, una vez por cuadro. Si el navegador no
@@ -188,6 +197,15 @@ export function mount(root, ctx) {
         } catch (err) {
           ctx.toast(`No pude reiniciar la placa: ${err?.message || err}`, { kind: 'error' });
         }
+      }
+    }),
+    on(root, 'submit', '[data-region="send"]', async (event, form) => {
+      event.preventDefault();
+      const input = form.elements.line;
+      try {
+        if (await monitor.writeLine(input.value)) input.value = '';
+      } catch (err) {
+        ctx.toast(`No pude mandarla: ${err?.message || err}`, { kind: 'error' });
       }
     }),
     on(root, 'change', '[data-action]', (event, el) => {

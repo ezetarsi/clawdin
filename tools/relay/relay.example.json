@@ -1,0 +1,15 @@
+{
+  "_leeme": "Configuración del relay de Clawdin en la PC. Va en ~/.clawdin/relay.json (install_relay.py la crea con una clave HMAC y un id de aparato nuevos) y NO va a git. Completá host, username y password con los del usuario de la PC en tu broker. Detalle en docs/relay.md.",
+  "broker": {
+    "host": "TU-CLUSTER.s1.eu.hivemq.cloud",
+    "port": 8883,
+    "tls": true,
+    "username": "clawdin-pc",
+    "password": "",
+    "ca_file": ""
+  },
+  "device_id": "",
+  "hmac_key": "",
+  "wait_s": 33,
+  "away_after_s": 90
+}

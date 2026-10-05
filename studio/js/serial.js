@@ -111,6 +111,16 @@ export function cleanLine(text) {
   return String(text).replace(ANSI_RE, '').replace(CONTROL_RE, '');
 }
 
+// La línea que configura el relay de Claude Code (docs/relay.md) lleva la clave
+// del broker y la clave HMAC: nunca se muestra ni se guarda entera, tampoco el
+// eco que devuelve la placa. El JSON en base64 siempre empieza con "eyJ" ('{"').
+const SECRET_COMMAND_RE = /(clawdin-relay-config)\s+\S+/g;
+const SECRET_BASE64_RE = /eyJ[A-Za-z0-9+/=]{20,}/g;
+
+export function maskSecrets(text) {
+  return String(text).replace(SECRET_COMMAND_RE, '$1 (oculto)').replace(SECRET_BASE64_RE, '(oculto)');
+}
+
 /** Nivel de un log de ESP-IDF ("E (1234) tag: ...") o de un cuelgue. */
 export function logLevel(text) {
   const m = /^([EWIDV]) \((?:\d+|[\d:.]+)\)/.exec(text);
@@ -268,6 +278,24 @@ export class SerialMonitor {
     if (wasOpen) this.system('Desconectado.');
   }
 
+  /**
+   * Manda una línea a la consola de Clawdin (por ejemplo, la configuración del
+   * relay). Termina en \r\n: la placa acepta los dos finales.
+   */
+  async writeLine(text) {
+    if (this.state !== 'open' || !this.port?.writable) throw new Error('La consola no está conectada.');
+    const line = String(text).replace(/[\r\n]+/g, ' ').trim();
+    if (!line) return false;
+    const writer = this.port.writable.getWriter();
+    try {
+      await writer.write(new TextEncoder().encode(`${line}\r\n`));
+    } finally {
+      writer.releaseLock();
+    }
+    this.system(`Mandado: ${maskSecrets(line)}`);
+    return true;
+  }
+
   /** Reinicia la placa con la línea RTS (EN), sin entrar al modo descarga. */
   async resetBoard() {
     if (!this.port?.setSignals) return false;
@@ -297,7 +325,7 @@ export class SerialMonitor {
   _addLines(texts, level = null) {
     const time = this.now();
     const entries = texts.map((text) => {
-      const clean = cleanLine(text);
+      const clean = maskSecrets(cleanLine(text));
       return { text: clean, level: level ?? logLevel(clean), time };
     });
     this.lines.push(...entries);

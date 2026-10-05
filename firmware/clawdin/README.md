@@ -201,6 +201,8 @@ extern "C" void clawdin_on_approval_decision(const char* prompt_id, const char* 
 
 Si no se redefine, solo se escribe en el log. Todos los métodos son seguros entre tareas (usan el mutex del display). La herramienta del permiso elige el ícono de `esperando`: `Bash`/shell → consola, `Edit`/`Write` → edición, `WebFetch`/`WebSearch` → web.
 
+El relay por MQTT (`relay/`, ver [docs/relay.md](../../docs/relay.md)) usa este mismo camino con prompts `r-<id>`: sus decisiones las toma `clawdin_relay_on_approval_decision` antes de llegar a `clawdin_on_approval_decision`. La capa BLE sólo tiene que definir `extern "C" bool clawdin_buddy_ble_connected(void)`: mientras devuelva `true`, el relay no manda heartbeats y la PC no le pasa permisos.
+
 ## Herramientas MCP nuevas
 
 | Herramienta | Para qué |
@@ -230,7 +232,7 @@ Desde `D:\clawdin`:
 
 | Script | Qué verifica | Resultado |
 |---|---|---|
-| `run_host_tests.py` | 92 pruebas y 565 verificaciones con zig c++ (C++17): director (prioridades, aprobación, guarda de 600 ms desde que el permiso se ve, 30 s, destructivos, comandos largos, BOOT, festejos, niveles, noche, bolsillo, dock y su brillo, pomodoro, horas que llegan desordenadas desde otras tareas, desborde del reloj de 32 bits), detector de comandos destructivos (74 casos positivos y 34 negativos), clasificador de movimiento, compositor contra un rasterizador de referencia, carteles sin memoria dinámica (contador de `operator new`) e iguales a la versión anterior, corrimiento contra marcas, y la integración con el motor de caras real (los 40 gestos por el compositor, el puente, que cada gesto nuevo tenga alternativa y un escenario completo permiso → aprobación → trabajo). | Pasa todo |
+| `run_host_tests.py` | 106 pruebas y 911 verificaciones con zig c++ (C++17): relay de Claude Code (códec, firma, vectores compartidos con la PC, `RelayCore` y el adaptador con el director real), director (prioridades, aprobación, guarda de 600 ms desde que el permiso se ve, 30 s, destructivos, comandos largos, BOOT, festejos, niveles, noche, bolsillo, dock y su brillo, pomodoro, horas que llegan desordenadas desde otras tareas, desborde del reloj de 32 bits), detector de comandos destructivos (74 casos positivos y 34 negativos), clasificador de movimiento, compositor contra un rasterizador de referencia, carteles sin memoria dinámica (contador de `operator new`) e iguales a la versión anterior, corrimiento contra marcas, y la integración con el motor de caras real (los 40 gestos por el compositor, el puente, que cada gesto nuevo tenga alternativa y un escenario completo permiso → aprobación → trabajo). | Pasa todo |
 | `check_esp_sources.py` | Compila (gnu++23, sin excepciones ni RTTI, `-Wall -Wextra`) el display, el driver, la placa y lo portable contra los headers reales de xiaozhi (`display.h`, `settings.h`, `backlight.h`, `axp2101.h`, `mcp_server.h`, `device_state.h`) y stubs de ESP-IDF, con y sin LVGL. | Compila sin advertencias |
 | `check_install.py` | Corre el instalador dos veces sobre una copia y le pide al `scripts/build.py` de xiaozhi que liste las variantes y resuelva `CONFIG_BOARD_TYPE_*` de las dos variantes de Clawdin, y que confirme que `USE_DEVICE_AEC` las acepta. | Pasa |
 

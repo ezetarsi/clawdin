@@ -50,10 +50,22 @@ list(APPEND SOURCES
     ${CLAWDIN_FACE_SOURCES}
 )
 
+# Relay de Claude Code por MQTT (docs/relay.md). esp-mqtt, PSA crypto, el
+# bundle de certificados y esp_console ya están en el build de xiaozhi.
+list(APPEND SOURCES
+    "${CLAWDIN_DIR}/relay/relay_codec.cc"
+    "${CLAWDIN_DIR}/relay/relay_protocol.cc"
+    "${CLAWDIN_DIR}/relay/relay_core.cc"
+    "${CLAWDIN_DIR}/relay/relay_config.cc"
+    "${CLAWDIN_DIR}/relay/relay_buddy_adapter.cc"
+    "${CLAWDIN_DIR}/relay/relay_esp.cc"
+)
+
 list(APPEND INCLUDE_DIRS
     "${CLAWDIN_DIR}/director"
     "${CLAWDIN_DIR}/render"
     "${CLAWDIN_DIR}/display"
     "${CLAWDIN_DIR}/drivers"
+    "${CLAWDIN_DIR}/relay"
     "${CLAWDIN_FACE_DIR}/include"
 )
