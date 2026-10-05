@@ -18,6 +18,10 @@ Ninguna clave va escrita en archivos: el token sale de ``STUDIO_TOKEN``.
 | ``STUDIO_EXPECTED_OTA_URL`` | La URL de OTA que tiene que traer adentro el firmware que se sube | la de ``CLAWDIN_VISION_URL`` o ``CLAWDIN_DOMAIN`` |
 | ``CLAWDIN_TTS_PRESET`` | La voz cuando el Studio no eligió ninguna | ``timido_tomas`` |
 | ``CLAWDIN_VISION_URL`` / ``CLAWDIN_DOMAIN`` | La URL que el OTA le da al aparato y la URL de OTA de este servidor | — |
+| ``STUDIO_VOICE_WS_URL`` | El websocket de xiaozhi-server para hablar desde el navegador (``none`` lo apaga) | ``ws://xiaozhi:8000/xiaozhi/v1/`` |
+| ``STUDIO_VOICE_OTA_URL`` | El OTA de xiaozhi-server, que da el token del aparato virtual (``none``: sin token) | ``http://xiaozhi:8003/xiaozhi/ota/`` |
+| ``STUDIO_VOICE_DEVICE_ID`` | El ``Device-Id`` del aparato virtual del Studio | ``02:00:00:c1:a7:d1`` |
+| ``STUDIO_VOICE_MAX_SECONDS`` / ``STUDIO_VOICE_IDLE_SECONDS`` | Duración máxima de una charla y cuánto aguanta sin actividad | ``600`` / ``120`` |
 
 Sin ``STUDIO_EXPECTED_OTA_URL`` ni ``CLAWDIN_DOMAIN`` (o ``CLAWDIN_VISION_URL``) el Studio
 no acepta firmware: no tiene contra qué controlar a quién le va a preguntar el aparato.
@@ -50,6 +54,17 @@ Network = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
 # dejaría que alguien de la LAN se invente una IP por pedido y esquive el bloqueo.
 DEFAULT_TRUSTED_PROXIES = ("127.0.0.0/8", "::1/128")
 VISION_PATH = "/mcp/vision/explain"
+# Hablar desde el navegador (voice_bridge.py): el Studio entra a xiaozhi-server por la
+# red interna de Docker, como un aparato más (no pasa por Caddy ni por su filtro de Device-Id).
+DEFAULT_VOICE_WS_URL = "ws://xiaozhi:8000/xiaozhi/v1/"
+DEFAULT_VOICE_OTA_URL = "http://xiaozhi:8003/xiaozhi/ota/"
+# Una MAC "administrada localmente" (el 02 del principio): nunca es la de un aparato
+# de verdad. En los logs de xiaozhi aparece como el Device-Id del Studio.
+DEFAULT_VOICE_DEVICE_ID = "02:00:00:c1:a7:d1"
+VOICE_WS_URL_RE = re.compile(r"^wss?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%/+=-]*)?$")
+VOICE_HTTP_URL_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%/+=-]*)?$")
+DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9:_.-]{1,64}$")
+_OFF = ("none", "ninguno", "off", "-")
 # La misma regla que tools/ci/overlay.sh para CLAWDIN_OTA_URL (va adentro del firmware).
 OTA_URL_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%/+=-]*)?$")
 
@@ -144,6 +159,13 @@ class StudioConfig:
     auth_window_seconds: float = 600.0
     device_ota_base_url: Optional[str] = None
     expected_ota_url: Optional[str] = None
+    # Hablar desde el navegador. Sin voice_ws_url la sección Hablar no se puede usar
+    # (el default de la clase, para los tests; from_env pone el de Docker).
+    voice_ws_url: Optional[str] = None
+    voice_ota_url: Optional[str] = None
+    voice_device_id: str = DEFAULT_VOICE_DEVICE_ID
+    voice_max_seconds: float = 600.0
+    voice_idle_seconds: float = 120.0
 
     def __post_init__(self) -> None:
         if not isinstance(self.token, str) or len(self.token.strip()) < MIN_TOKEN_LENGTH:
@@ -159,6 +181,14 @@ class StudioConfig:
                 f"La URL de OTA del servidor no sirve: {self.expected_ota_url!r} (revisá STUDIO_EXPECTED_OTA_URL, "
                 "CLAWDIN_DOMAIN o CLAWDIN_VISION_URL; ejemplo: https://clawdin.example.com/xiaozhi/ota/)"
             )
+        if self.voice_ws_url is not None and not VOICE_WS_URL_RE.match(self.voice_ws_url):
+            raise ConfigError(f"STUDIO_VOICE_WS_URL no sirve: {self.voice_ws_url!r} (ejemplo: ws://xiaozhi:8000/xiaozhi/v1/)")
+        if self.voice_ota_url is not None and not VOICE_HTTP_URL_RE.match(self.voice_ota_url):
+            raise ConfigError(f"STUDIO_VOICE_OTA_URL no sirve: {self.voice_ota_url!r} (ejemplo: http://xiaozhi:8003/xiaozhi/ota/)")
+        if not DEVICE_ID_RE.match(self.voice_device_id):
+            raise ConfigError(f"STUDIO_VOICE_DEVICE_ID inválido: {self.voice_device_id!r} (letras, dígitos, ':', '_', '.' y '-')")
+        if not (self.voice_max_seconds > 0 and self.voice_idle_seconds > 0):
+            raise ConfigError("STUDIO_VOICE_MAX_SECONDS y STUDIO_VOICE_IDLE_SECONDS tienen que ser mayores que cero")
         object.__setattr__(self, "data_dir", Path(self.data_dir).resolve())
         if self.ota_bin_dir is None:
             object.__setattr__(self, "ota_bin_dir", self.data_dir.parent / "bin")
@@ -213,6 +243,19 @@ class StudioConfig:
         max_merged = int(max_mb * MiB)
 
         trusted = env.get("STUDIO_TRUSTED_PROXIES")
+
+        def voice_url(name: str, default: str) -> Optional[str]:
+            value = get(name) or default
+            return None if value.lower() in _OFF else value
+
+        try:
+            voice_max = float(get("STUDIO_VOICE_MAX_SECONDS") or 600)
+            voice_idle = float(get("STUDIO_VOICE_IDLE_SECONDS") or 120)
+        except ValueError:
+            raise ConfigError("STUDIO_VOICE_MAX_SECONDS y STUDIO_VOICE_IDLE_SECONDS tienen que ser números") from None
+        if not 30 <= voice_max <= 3600 or not 10 <= voice_idle <= voice_max:
+            raise ConfigError("STUDIO_VOICE_MAX_SECONDS va de 30 a 3600 y STUDIO_VOICE_IDLE_SECONDS, de 10 a ese máximo")
+
         return cls(
             token=token,
             data_dir=Path(data_dir),
@@ -229,4 +272,9 @@ class StudioConfig:
             max_app_bytes=min(8 * MiB, max_merged),
             device_ota_base_url=_device_ota_base(env),
             expected_ota_url=_expected_ota_url(env),
+            voice_ws_url=voice_url("STUDIO_VOICE_WS_URL", DEFAULT_VOICE_WS_URL),
+            voice_ota_url=voice_url("STUDIO_VOICE_OTA_URL", DEFAULT_VOICE_OTA_URL),
+            voice_device_id=get("STUDIO_VOICE_DEVICE_ID") or DEFAULT_VOICE_DEVICE_ID,
+            voice_max_seconds=voice_max,
+            voice_idle_seconds=voice_idle,
         )

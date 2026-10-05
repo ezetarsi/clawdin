@@ -11,6 +11,9 @@
 // Las versiones de ejemplo apuntan a binarios que no existen a propósito:
 // si alguien prueba "Conectar e instalar" con ellas, falla al bajar el
 // firmware, antes de tocar la placa. Las versiones que subas sí se sirven.
+//
+// Hablar: /api/voice/ticket y /api/voice/ws son de mentira (tools/dev_voice.mjs):
+// contestan con textos (stt, llm, tts) y sin audio.
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -18,6 +21,8 @@ import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+
+import { createDevVoice } from './dev_voice.mjs';
 
 const STUDIO = fileURLToPath(new URL('..', import.meta.url));
 const SAMPLES = join(STUDIO, '..', 'design', 'voz', 'muestras_preset');
@@ -42,6 +47,9 @@ export const CSP_APP = [
   "form-action 'self'",
   "frame-ancestors 'none'",
 ].join('; ');
+
+// El micrófono, sólo para la propia página (Hablar). La misma que la API (PERMISSIONS_POLICY de app.py).
+export const PERMISSIONS_POLICY = 'microphone=(self), camera=(), geolocation=(), payment=(), display-capture=()';
 
 // La cara (mockup) usa estilos en atributos y se muestra dentro del Studio.
 export const CSP_FACE = CSP_APP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'").replace("frame-ancestors 'none'", "frame-ancestors 'self'");
@@ -120,6 +128,7 @@ function securityHeaders(res, face = false) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', PERMISSIONS_POLICY);
 }
 
 function sendJson(res, status, body) {
@@ -150,10 +159,12 @@ async function readForm(req) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const voice = createDevVoice({ authorized, log: (line) => console.log(line) });
 
 async function api(req, res, path) {
   if (DELAY_MS) await sleep(DELAY_MS);
   if (path === '/api/health' && req.method === 'GET') return sendJson(res, 200, { status: 'ok', version: 'dev' });
+  if (path === '/api/voice/ticket') return voice.handleTicket(req, res, sendJson);
   if (!authorized(req)) return sendJson(res, 401, { error: 'Falta el token o no es válido.' });
 
   if (path === '/api/settings') {
@@ -275,6 +286,11 @@ const server = createServer(async (req, res) => {
     if (!res.headersSent) sendJson(res, 500, { error: 'Error del servidor de desarrollo.' });
   }
   console.log(`${req.method} ${path} ${res.statusCode}`);
+});
+
+server.on('upgrade', (req, socket) => {
+  console.log(`UPGRADE ${new URL(req.url, 'http://127.0.0.1').pathname}`);
+  voice.handleUpgrade(req, socket);
 });
 
 server.listen(PORT, '127.0.0.1', () => {

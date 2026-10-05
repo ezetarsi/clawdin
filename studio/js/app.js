@@ -7,6 +7,7 @@ import { icon } from './pixel.js';
 import { findRoute, parseHash, ROUTES } from './router.js';
 import * as consoleSection from './sections/console.js';
 import * as firmwareSection from './sections/firmware.js';
+import * as hablarSection from './sections/hablar.js';
 import * as homeSection from './sections/home.js';
 import { mountSoon } from './sections/soon.js';
 import * as updatesSection from './sections/updates.js';
@@ -19,6 +20,7 @@ export const SECTIONS = {
   consola: consoleSection.mount,
   actualizaciones: updatesSection.mount,
   voz: voiceSection.mount,
+  hablar: hablarSection.mount,
   personalidad: mountSoon('personalidad'),
   dispositivo: mountSoon('dispositivo'),
   wifi: mountSoon('wifi'),

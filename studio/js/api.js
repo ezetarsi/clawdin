@@ -11,6 +11,8 @@
 //   POST /api/firmware/upload             multipart (ver UPLOAD_FIELDS)
 //   GET  /api/firmware/ota-target         -> {version, ..., expected_ota_url}
 //   POST /api/firmware/ota-target {version}
+//   POST /api/voice/ticket                -> {ticket, expires_in, path, max_seconds, idle_seconds}
+//   GET  /api/voice/ws?ticket=...         WebSocket de Hablar (ver talk.js)
 //
 // El token sólo viaja a /api (misma página). Las URLs de /files/... que
 // devuelve la API (manifiestos, binarios, muestras) se piden sin token.
@@ -269,6 +271,15 @@ export function createApi({
       form.append(UPLOAD_FIELDS.versionJson, versionJson, versionJson?.name || 'version.json');
       if (Xhr) return sendWithXhr('/firmware/upload', form, { onProgress, signal });
       return request('POST', '/firmware/upload', { body: form, signal });
+    },
+
+    /** Ticket de un solo uso (30 s) para abrir el WebSocket de Hablar: {ticket, expires_in, ...}. */
+    async voiceTicket({ signal } = {}) {
+      const data = await request('POST', '/voice/ticket', { signal });
+      if (!data || typeof data.ticket !== 'string' || !data.ticket) {
+        throw new ApiError('El servidor devolvió algo que no esperaba.', { code: 'bad_response', body: data });
+      }
+      return data;
     },
   };
 }

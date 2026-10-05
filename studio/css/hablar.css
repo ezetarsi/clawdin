@@ -1,0 +1,120 @@
+/* Sección Hablar (js/sections/hablar.js). Usa los colores de studio.css. */
+
+.talk-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.talk-layout > .card { margin: 0; }
+.talk-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+.talk-face { max-width: 260px; }
+.talk-status {
+  margin: 0;
+  min-height: 2.8em;
+  color: var(--text-2);
+  font-weight: 550;
+}
+.talk-stage [data-region="talk-notice"] { align-self: stretch; text-align: left; }
+.talk-stage [data-region="talk-notice"]:empty { display: none; }
+.talk-stage [data-region="talk-controls"] { align-self: stretch; }
+.talk-start,
+.talk-controls {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+.talk-start .hint,
+.talk-controls .hint { margin: 0; }
+
+/* El botón de hablar: grande, para apretarlo con el pulgar. */
+.talk-button {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: min(220px, 100%);
+  min-height: 132px;
+  padding: 18px 14px;
+  border-radius: 22px;
+  border: 2px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: background-color 0.12s, transform 0.06s;
+}
+.talk-button:hover { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.talk-button .icon { color: var(--accent); }
+.talk-button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  transform: scale(0.98);
+  animation: talk-pulse 1.2s ease-in-out infinite;
+}
+.talk-button[aria-pressed="true"] .icon { color: var(--on-accent); }
+.talk-button[data-status="thinking"] { border-style: dashed; }
+.talk-button:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+@keyframes talk-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
+  50% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 0%, transparent); }
+}
+
+.talk-meter-row { display: flex; align-items: center; gap: 8px; }
+.talk-meter { width: 150px; height: 12px; }
+
+/* La charla */
+.talk-chat { display: grid; gap: 10px; align-content: start; }
+.talk-chat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.talk-chat-head h2 { margin: 0; }
+.talk-empty { margin: 0; }
+.talk-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+  max-height: 420px;
+  overflow-y: auto;
+  scroll-behavior: smooth;
+}
+.talk-log:empty { display: none; }
+.talk-entry {
+  display: grid;
+  gap: 2px;
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.talk-entry + .talk-entry { margin-top: 0; }
+.talk-entry-user { justify-self: end; background: var(--accent-soft); }
+.talk-entry-clawdin { justify-self: start; }
+.talk-who { font-size: 0.78rem; font-weight: 650; color: var(--muted); }
+.talk-entry-clawdin .talk-who { color: var(--accent-ink); }
+.talk-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.talk-type { display: grid; gap: 6px; margin-top: 4px; }
+.talk-about { margin-top: 18px; }
+.talk-about summary { cursor: pointer; font-weight: 600; }
+.talk-about ul { margin: 12px 0 0; padding-left: 20px; color: var(--text-2); display: grid; gap: 6px; }
+
+@media (max-width: 900px) {
+  .talk-layout { grid-template-columns: minmax(0, 1fr); }
+  .talk-face { max-width: 180px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .talk-button,
+  .talk-button[aria-pressed="true"] { animation: none; transition: none; transform: none; }
+  .talk-log { scroll-behavior: auto; }
+}

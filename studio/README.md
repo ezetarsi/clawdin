@@ -9,6 +9,7 @@ La página web para manejar a Clawdin desde el navegador. La sirve el VPS en `ht
 | Consola | Monitor serie a 115200 (o más), con pausa, limpiar, guardar en .txt, hora por línea y reinicio de la placa. | v1 |
 | Actualizaciones | Las versiones publicadas con su changelog, cuál es el destino del OTA, marcar otra, y subir un build nuevo (el .zip de GitHub Actions o los tres archivos sueltos). | v1 |
 | Voz | Escuchar la muestra de cada preset y elegir la activa (por defecto `timido_tomas`). | v1 |
+| Hablar | Charlar con Clawdin sin la placa: mantener apretado para hablar, la respuesta con su voz, la transcripción y la carita reaccionando. Ver [docs/hablar.md](../docs/hablar.md). | v1 |
 | Personalidad y horarios, Dispositivo, Redes WiFi | Sólo cuentan qué va a haber. | Próximamente (v2) |
 
 Se entra con el token del Studio: queda en `sessionStorage` (se borra al cerrar la pestaña) y viaja como `Authorization: Bearer` sólo a `/api`. Si la API contesta 401, el Studio borra el token y vuelve a pedirlo.
@@ -20,6 +21,7 @@ studio/
   index.html            la página (sin scripts ni estilos inline)
   favicon.svg           Clawd en píxeles
   css/studio.css        estilos (oscuro por defecto, tema claro opcional)
+  css/hablar.css        estilos de la sección Hablar
   js/
     main.js             arranque
     app.js              entrada con token, barra, menú, rutas (#/firmware, #/voz...)
@@ -35,6 +37,8 @@ studio/
     esp-image.js        lee encabezados de imágenes de ESP-IDF (chip, versión de la app)
     build-files.js      clasifica y valida los archivos de un build antes de subirlo
     zip.js, md5.js      .zip sin bibliotecas y MD5 para verificar lo grabado
+    talk.js             Hablar: micrófono, Opus (WebCodecs), WebSocket, cola de audio, estados y cara
+    talk-worklet.js     AudioWorklet que pasa las muestras del micrófono a talk.js
     sections/*.js       una por sección
   face/
     index.html, face.js generados desde design/mockup (no editar a mano)
@@ -44,6 +48,7 @@ studio/
   tools/
     sync_face.mjs       vuelve a copiar la cara desde design/mockup
     dev_server.mjs      servidor de desarrollo con una API de mentira
+    dev_voice.mjs       el ticket y el WebSocket de mentira de Hablar (textos, sin audio)
   test/*.test.mjs       tests de Node
 ```
 
@@ -158,6 +163,7 @@ node studio/tools/sync_face.mjs
 
 Probado en la PC:
 
+- Hablar, en el panel de Claude con `dev_server.mjs` (puerto 5190): el panel bloquea el micrófono y la página muestra cómo habilitarlo; con un `getUserMedia` reemplazado por un oscilador, el `AudioEncoder` Opus de verdad, el AudioWorklet con la CSP, el WebSocket del mismo origen (`connect-src 'self'`), mantener apretada la barra espaciadora, el toque corto que deja el micrófono abierto, escribir (los espacios del campo no disparan el micrófono), terminar la charla y el ancho de celular. El `AudioDecoder` Opus de Chromium saca 48 kHz aunque el audio venga a 24 kHz. Sin probar: un micrófono de verdad, escuchar la respuesta (el servidor de desarrollo no manda audio) y el server de voz real.
 - Los tests de Node (61).
 - En un navegador Chromium (el panel de Claude), con `dev_server.mjs` y la CSP de arriba: entrada con token malo y bueno, 401 que devuelve a la entrada, salir; las cinco secciones y las tres de "Próximamente"; tema claro; ancho de celular (375 px) sin scroll horizontal; subida de un build sintético por la vista (con XHR y multipart de verdad) con las versiones que no coinciden bloqueadas; marcar el destino del OTA con el diálogo; elegir voz y reproducir y parar una muestra real; la consola con un puerto falso (colores, pausa, hora, reinicio por RTS, desconexión); el instalador con **esptool-js 0.6.1 real cargado desde jsdelivr** contra un puerto que no contesta (falla a los 6 s y ofrece BOOT), y la descarga que falla antes de tocar la placa; ESP Web Tools 10.4.0 cargado desde unpkg. También se corrió el instalador contra el bundle real de esptool-js en Node, con el mismo resultado.
 - La cara (`face/index.html`) sola, en modo compacto y completo, con su puente de mensajes.
