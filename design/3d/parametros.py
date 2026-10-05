@@ -222,6 +222,92 @@ PATITA = (8.0, 2.0)
 PATITA_MU = 0.6                  # roce goma - mesa
 FUERZA_SACAR_MAX = 3.0           # N: sacar el puck sosteniendo el dock, sin tirones
 
+# ---------------------------------------------------------------------------
+# Estética del dock: cómo se ve Clawd de frente
+# ---------------------------------------------------------------------------
+# "actual" es el dock de hoy (el bloque con las pinzas en V). A, B y C son las
+# variantes para elegir mirando png/variantes.png: cambiá ESTILO y corré
+# generar.py. Lo mecánico (cuna, holguras, placa con imanes y pogos, sensor,
+# USB-C, lastre, base) es igual en todas; sólo cambia el volumen de afuera.
+ESTILO = "actual"
+ESTILOS = ("actual", "A", "B", "C")
+# Cada variante es un dibujo de píxeles en el plano de la pantalla, o sea como
+# lo ves vos (de frente, desde 30° arriba), con la pantalla en el medio:
+#   '#' cuerpo: baja hasta la base y llega hasta el fondo
+#   'P' pinza o brazo: "pinza_hondo" píxeles de hondo detrás del frente. Si no
+#       tiene nada abajo, se apoya con un chaflán a 45° en su vecino de fila
+#       (sin soportes), CHAFLAN_RETIRO más atrás que la pinza; sin vecino, es
+#       un error del dibujo
+#   'l' pata: como el cuerpo, pero llega hasta el borde de adelante de la base
+#   'h' hueco: abajo del cuerpo, la pared retrocede un píxel (sombra). No puede
+#       tocar el sensor (salvo con "sensor_atras") y se recorta para dejar
+#       PARED_MIN alrededor de los insertos de adelante (piezas.huecos)
+#   '.' nada
+# "pixel" es el lado de un píxel en mm y "nombre", cómo se llama en los renders.
+# Las columnas se centran en x = 0. La última fila con cuerpo termina donde el
+# frente (C_FRENTE) baja hasta la pared del sensor (y = PATA[1]), salvo que el
+# estilo diga "arriba" (b del borde de arriba de la fila 0); "espalda_b" baja el
+# bloque de atrás hasta ese b (si no, queda como hoy). "sensor_atras": el
+# VL53L0X va un píxel más atrás, así el medio, entre los dos pares de patas,
+# también puede ser hueco. Lo que dibuje el medio lo tapa la pantalla: la cuna,
+# las pinzas por dentro y la placa las cava el código, igual que en el dock de
+# hoy, y arriba de las pinzas queda ALIVIO_DEDOS alrededor del puck.
+CLAWD_ESTILOS = {
+    # A: fiel al sprite CLAWD de studio/js/pixel.js (16 x 10). El cuerpo rodea la
+    # pantalla, los bracitos-pinza salen a media altura y las cuatro patitas
+    # quedan adelante, sueltas, con el hueco del medio (el sensor mira desde ahí).
+    "A": {"nombre": "fiel al sprite", "pixel": 7.3, "pinza_hondo": 2, "sensor_atras": True, "dibujo": (
+        "..############..",
+        "..############..",
+        "..############..",
+        "..############..",
+        "PP############PP",
+        "PP############PP",
+        "..############..",
+        "..############..",
+        "..hlhlhhhhlhlh..",
+        "..hlhlhhhhlhlh..",
+    )},
+    # B: la pantalla es la cara y el cuerpo apenas la enmarca (el ancho de hoy);
+    # los brazos suben por los costados y las pinzas, abiertas, saludan a la
+    # altura de la cabeza (no más arriba: es la variante más alta y liviana).
+    "B": {"nombre": "saluda", "pixel": 5.5, "pinza_hondo": 2, "sensor_atras": True, "dibujo": (
+        "P.P.############.P.P",
+        "PPP.############.PPP",
+        ".P..############..P.",
+        ".P..############..P.",
+        ".P..############..P.",
+        ".P..############..P.",
+        ".PPP############PPP.",
+        "....############....",
+        "....############....",
+        "....############....",
+        "....############....",
+        "....lhlhhhhhhlhl....",
+        "....lhlhhhhhhlhl....",
+    )},
+    # C: pinzas de cangrejo. Un cuerpo más angosto que el de A y, a los costados
+    # de la cara, dos pinzas grandes y abiertas, sostenidas por la muñeca.
+    "C": {"nombre": "pinzas de cangrejo", "pixel": 7.3, "pinza_hondo": 2, "sensor_atras": True, "dibujo": (
+        "...##########...",
+        "P.P##########P.P",
+        "PPP##########PPP",
+        "..P##########P..",
+        "...##########...",
+        "...##########...",
+        "...##########...",
+        "...##########...",
+        "...lhlhhhhlhl...",
+        "...lhlhhhhlhl...",
+    )},
+}
+# Lo que queda alrededor del puck arriba de las pinzas (PINZA_ARRIBA) en las
+# variantes: luz radial sobre el borde de la -B y hasta dónde, detrás de la
+# pantalla. Entra la yema de un dedo para volcarlo o deslizarlo y se llega a PWR.
+ALIVIO_DEDOS = (15.0, 8.0)
+CHAFLAN_RETIRO = 3.0             # el chaflán bajo una pinza va 3 mm atrás: una línea de sombra la separa
+BASE_GRAFITO = True              # en las variantes, la base en PLA grafito (como la -B): se lee como piso
+
 # Masas para el centro de masa (gramos).
 MASA_CARCASA_PLACA = 38.0        # -B con la placa y el vidrio
 MASA_BATERIA = 9.5
@@ -355,6 +441,12 @@ FUENTES: dict[str, tuple[str, str]] = {
     "PATITA": ("MEDIR", "patitas de goma autoadhesivas Ø8 x 2 (tipo Bumpon)"),
     "PATITA_MU": ("MEDIR", "goma sobre madera o melamina: 0,6-0,9"),
     "FUERZA_SACAR_MAX": ("diseño", "un tirón suave con dos dedos"),
+    "ESTILO": ("diseño", "el dock de hoy hasta que se elija una variante"),
+    "ESTILOS": ("diseño", "el de hoy y las tres variantes de png/variantes.png"),
+    "CLAWD_ESTILOS": ("diseño", "sprite CLAWD de studio/js/pixel.js, adaptado a la pantalla redonda"),
+    "ALIVIO_DEDOS": ("diseño", "yema de Ø14 hasta ±45° de las 12 y dedo de Ø10 hasta PWR"),
+    "CHAFLAN_RETIRO": ("diseño", "con un bisel a 45° bajo el borde de la pinza (sin voladizos)"),
+    "BASE_GRAFITO": ("diseño", "con la base coral, entre las patas y a los costados se lee una tarima"),
     "MASA_CARCASA_PLACA": ("MEDIR", "pesar la -B con la placa"),
     "MASA_BATERIA": ("MEDIR", "503030 típica"),
     "MASA_PARLANTE": ("MEDIR", ""),

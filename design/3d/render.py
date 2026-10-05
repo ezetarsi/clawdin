@@ -32,15 +32,25 @@ def camara(azimut: float, elevacion: float) -> np.ndarray:
     return np.vstack([x, y, d])
 
 
+def limites(objetos, azimut: float, elevacion: float) -> tuple[np.ndarray, np.ndarray]:
+    """La caja (mínimo, máximo) de los objetos en coordenadas de la cámara."""
+    todos = np.vstack([v for v, _, _ in objetos]) @ camara(azimut, elevacion).T
+    return todos.min(axis=0), todos.max(axis=0)
+
+
 def render(objetos, azimut: float, elevacion: float, ancho: int = 900, alto: int = 700,
            ss: int = 2, margen: float = 0.08, titulo: str | None = None,
-           luz=(-0.45, 0.55, 0.70), rotulos=()) -> Image.Image:
+           luz=(-0.45, 0.55, 0.70), rotulos=(), encuadre=None, quiebres: bool = True) -> Image.Image:
     """``objetos``: lista de (vértices Nx3, caras Mx3, color RGB). ``rotulos``:
-    (punto xyz, texto) que se escriben sobre la imagen, centrados en el punto."""
+    (punto xyz, texto) que se escriben sobre la imagen, centrados en el punto.
+    ``encuadre``: (mínimo, máximo) de ``limites()`` para que varias imágenes
+    salgan con la misma escala y el mismo centro; si no, se ajusta a los objetos.
+    ``quiebres``: también una línea en cada quiebre de normal (las aristas). Sin
+    ellas quedan la silueta, los saltos de profundidad y los cambios de pieza:
+    más parecido a una pieza de un solo color de verdad."""
     rot = camara(azimut, elevacion)
     W, H = ancho * ss, alto * ss
-    todos = np.vstack([v for v, _, _ in objetos]) @ rot.T
-    lo, hi = todos.min(axis=0), todos.max(axis=0)
+    lo, hi = encuadre if encuadre is not None else limites(objetos, azimut, elevacion)
     util_w, util_h = W * (1 - 2 * margen), H * (1 - 2 * margen) - (40 * ss if titulo else 0)
     escala = min(util_w / (hi[0] - lo[0]), util_h / (hi[1] - lo[1]))
     cx, cy = (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2
@@ -112,8 +122,9 @@ def render(objetos, azimut: float, elevacion: float, ancho: int = 900, alto: int
         p2 = np.roll(pieza, (-dy, -dx), axis=(0, 1))
         z2 = np.roll(zfin, (-dy, -dx), axis=(0, 1))
         n2 = np.roll(normal, (-dy, -dx), axis=(0, 1))
-        cambio = (pieza != p2) | (np.abs(zfin - z2) > salto) | \
-            ((np.sum(normal * n2, axis=2) < 0.82) & lleno)
+        cambio = (pieza != p2) | (np.abs(zfin - z2) > salto)
+        if quiebres:
+            cambio |= (np.sum(normal * n2, axis=2) < 0.82) & lleno
         borde |= cambio
     borde[:, -1] = borde[-1, :] = False
     grueso = max(1, ss)
@@ -143,6 +154,25 @@ def _fuente(tam: int):
         except OSError:
             continue
     return ImageFont.load_default()
+
+
+def letra(imagen: Image.Image, texto: str, tam: int = 72) -> Image.Image:
+    """Escribe ``texto`` grande arriba a la izquierda (la letra de una variante)."""
+    ImageDraw.Draw(imagen).text((22, 10), texto, fill=TINTA, font=_fuente(tam))
+    return imagen
+
+
+def lamina(principal: Image.Image, costado: list[Image.Image]) -> Image.Image:
+    """``principal`` a la izquierda y las de ``costado`` apiladas a la derecha."""
+    w, h = principal.size
+    ancho = max(im.size[0] for im in costado)
+    out = Image.new("RGB", (w + ancho, max(h, sum(im.size[1] for im in costado))), FONDO)
+    out.paste(principal, (0, 0))
+    y = 0
+    for im in costado:
+        out.paste(im, (w, y))
+        y += im.size[1]
+    return out
 
 
 def mosaico(imagenes: list[Image.Image], columnas: int = 2) -> Image.Image:

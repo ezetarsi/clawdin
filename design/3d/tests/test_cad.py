@@ -3,6 +3,9 @@ imanes, cómo sale el puck, sensor, USB-C, estabilidad, voladizos, que nada se
 pise en el conjunto armado y que los STL y 3MF del repo sean los que salen del
 código.
 
+Lo que depende del dock corre con cada estilo (el de hoy y las variantes A, B y
+C, ver el fixture ``estilo`` de conftest.py): ninguna puede romper lo mecánico.
+
 Necesita manifold3d y numpy (design/3d/requirements.txt). Sin ellos, se saltea.
 """
 
@@ -28,7 +31,12 @@ import piezas  # noqa: E402
 from geometria import a_malla, caja, cilindro, cono, union  # noqa: E402
 
 IMPRIMIBLES = list(piezas.IMPRIMIBLES)
+GRANDE = piezas.GRANDE
 MAX_BYTES = 2 * 1024 * 1024
+# Las piezas que salen del cuerpo del dock cambian con el estilo; las demás, no.
+DEL_DOCK = ("dock_cuerpo", "prueba_pinzas", "prueba_placa")
+CASOS = [(e, n) for n in IMPRIMIBLES for e in (P.ESTILOS if n in DEL_DOCK else (P.ESTILO,))]
+POR_ESTILO = {"argnames": "estilo,nombre", "argvalues": CASOS, "indirect": ["estilo"]}
 
 
 def pieza(nombre):
@@ -39,8 +47,8 @@ def pieza(nombre):
 # Mallas
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("nombre", IMPRIMIBLES)
-def test_malla_cerrada_manifold_y_de_una_pieza(nombre):
+@pytest.mark.parametrize(**POR_ESTILO)
+def test_malla_cerrada_manifold_y_de_una_pieza(estilo, nombre):
     solido = pieza(nombre)
     assert solido.status().name == "NoError"
     assert solido.volume() > 100.0
@@ -55,22 +63,60 @@ def test_malla_cerrada_manifold_y_de_una_pieza(nombre):
     assert all((b, a) in opuestas for a, b in unicas)
 
 
-@pytest.mark.parametrize("nombre", IMPRIMIBLES)
-def test_entra_en_la_cama_y_apoya_en_z_0(nombre):
+def _soldada(solido):
+    """Caras con los vértices soldados por posición en float32, como lee el STL un slicer."""
+    v, f = a_malla(solido)
+    _, ids = np.unique(v.astype(np.float32), axis=0, return_inverse=True)
+    return ids.reshape(-1)[f]
+
+
+def _aristas_raras(f) -> int:
+    aristas = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1)
+    _, cuantas = np.unique(aristas, axis=0, return_counts=True)
+    return int((cuantas != 2).sum())
+
+
+@pytest.mark.parametrize("estilo,nombre", [(e, n) for e, n in CASOS if n in DEL_DOCK], indirect=["estilo"])
+def test_malla_soldada_sin_laminas(estilo, nombre):
+    """Las piezas del dock, como las lee un slicer (el STL en float32, con los
+    vértices soldados por posición): sin triángulos degenerados y sin más aristas
+    raras (de más o menos de dos triángulos) que el dock de hoy, que tiene dos
+    junto al imán de la izquierda. Una lámina de espesor cero (como la que dejaba
+    un hueco al ras del costado del cuerpo) rompe las dos cosas, aunque manifold3d
+    la vea cerrada con vértices duplicados."""
+    f = _soldada(pieza(nombre))
+    degenerados = (f[:, 0] == f[:, 1]) | (f[:, 1] == f[:, 2]) | (f[:, 0] == f[:, 2])
+    assert not degenerados.any(), f"{degenerados.sum()} triángulos degenerados"
+    with piezas.con_estilo("actual"):
+        hoy = _aristas_raras(_soldada(pieza(nombre)))
+    assert _aristas_raras(f) <= hoy
+
+
+@pytest.mark.parametrize(**POR_ESTILO)
+def test_entra_en_la_cama_y_apoya_en_z_0(estilo, nombre):
     x0, y0, z0, x1, y1, z1 = pieza(nombre).bounding_box()
     assert all(d <= c for d, c in zip((x1 - x0, y1 - y0, z1 - z0), P.CAMA))
     assert abs(z0) < 1e-6, f"{nombre}: lo más bajo está en z = {z0}"
 
 
-@pytest.mark.parametrize("nombre", IMPRIMIBLES)
-def test_primera_capa_grande(nombre):
+@pytest.mark.parametrize(**POR_ESTILO)
+def test_primera_capa_grande(estilo, nombre):
     """Base plana: lo que toca la cama es una buena parte de la sombra de la pieza
     (el cuerpo del dock tiene abajo los bolsillos abiertos: ver el test siguiente)."""
     solido = pieza(nombre)
     assert A.area_apoyada(solido) >= 0.4 * solido.project().area()
 
 
-def test_la_base_apoya_entera_y_el_cuerpo_asienta_sobre_ella():
+def test_el_cuerpo_no_vuela_fuera_de_la_base(estilo):
+    """La primera capa del cuerpo cae entera sobre la base, también en las esquinas
+    pixeladas (una variante ancha no puede quedar volando sobre ellas)."""
+    t = P.BASE[2]
+    capa = piezas.dock_cuerpo() ^ caja(-GRANDE, GRANDE, -GRANDE, GRANDE, t, t + 0.2)
+    base = caja(-P.BASE[0] / 2, P.BASE[0] / 2, 0, P.BASE[1], t - 1, t + 1) - union(piezas._esquinas_base(t - 2, t + 2))
+    assert (capa - base).volume() < 0.01
+
+
+def test_la_base_apoya_entera_y_el_cuerpo_asienta_sobre_ella(estilo):
     ancho, fondo, alto = P.BASE
     base = ancho * fondo - 4 * P.PIXEL ** 2
     apoyo = A.area_apoyada(piezas.dock_base())
@@ -89,7 +135,7 @@ def _puck_en_dock():
 
 
 @pytest.mark.parametrize("zona", ["pinza izquierda", "pinza derecha", "cuna"])
-def test_holgura_puck_pinzas_y_cuna(zona):
+def test_holgura_puck_pinzas_y_cuna(estilo, zona):
     region = {
         "pinza izquierda": caja(-50, -20, -10, 80, 0, 80),
         "pinza derecha": caja(20, 50, -10, 80, 0, 80),
@@ -102,7 +148,7 @@ def test_holgura_puck_pinzas_y_cuna(zona):
     assert 0.28 <= gap <= 0.35, f"{zona}: {gap:.3f} mm"
 
 
-def test_pinzas_no_apoyan_en_botones_usb_ni_ranura():
+def test_pinzas_no_apoyan_en_botones_usb_ni_ranura(estilo):
     dock = piezas.dock_cuerpo()
     m = piezas.marco()
     assert dock.min_gap(m.llevar(piezas.botones()), 3.0) >= 0.5
@@ -122,8 +168,9 @@ def _sondas_iman(c_cara: float, hacia: int, prof: float):
     return r, adentro, pared, fondo
 
 
-@pytest.mark.parametrize("lado", ["puck", "dock"])
-def test_alojamientos_de_imanes_de_4_2_x_2_1(lado):
+@pytest.mark.parametrize("estilo,lado", [(P.ESTILO, "puck")] + [(e, "dock") for e in P.ESTILOS],
+                         indirect=["estilo"])
+def test_alojamientos_de_imanes_de_4_2_x_2_1(estilo, lado):
     """En el domo, 4,2 x 2,1 abierto hacia adentro (piel hacia la espalda); en el
     dock, 4,2 de diámetro y 2,1 para el imán más IMAN_DOCK_HUNDIDO desde la cara."""
     m = piezas.marco()
@@ -181,6 +228,39 @@ def test_los_imanes_sujetan_y_el_puck_se_saca_sin_tirones():
     assert A.fuerza_iman_par(0.2, P.IMAN_BR[1]) > 3 * A.fuerza_iman_par(A.separacion_imanes(), P.IMAN_BR[1])
 
 
+def test_el_puck_no_pivota_sobre_el_borde_de_la_placa(estilo):
+    """Momentos alrededor del borde de arriba de donde apoya el puck (la placa o, si
+    sigue más arriba, el puck): con N35 y sin los imanes de los pogos, los imanes
+    y el peso le ganan a los resortes de los pogos, que empujan la parte de abajo.
+
+    En las variantes la placa sigue detrás de todo el puck: el pivote es su borde
+    de arriba y un toque ahí no lo despega. En el dock de hoy la placa termina en
+    b = 19: le gana a los resortes por poco (está en "Probar con la placa")."""
+    mom = A.momentos_placa(P.IMAN_BR[0])
+    assert mom["retienen"] > mom["despegan"], mom
+    if estilo != "actual":
+        assert mom["pivote"] >= piezas.R - 0.01, mom
+        assert mom["retienen"] >= 1.1 * mom["despegan"] and mom["toque"] >= 1.5, mom
+
+
+def test_se_llega_al_puck_con_los_dedos(estilo):
+    """Arriba de las pinzas, la yema de un dedo (Ø14) llega al canto de la -B
+    hasta ±45° de las 12 (para volcarlo o deslizarlo) y un dedo (Ø10) llega al
+    botón PWR, sin tocar el dock (ALIVIO_DEDOS en las variantes)."""
+    m = piezas.marco()
+    dock = piezas.dock_cuerpo()
+    r = piezas.R_ENCASTRE
+    c_yema = P.PUCK_ESPESOR - P.ALIVIO_DEDOS[1] + 0.5
+    for angulo in (45.0, 67.5, 90.0, 112.5, 135.0):
+        t = math.radians(angulo)
+        yema = m.llevar(cilindro(7.0, c_yema, 120.0, (r + 7.0) * math.cos(t), (r + 7.0) * math.sin(t)))
+        assert A.vacio_en(dock, yema) < 1e-3, f"la yema no llega al canto a {angulo}°"
+    t = math.radians(P.BOTON_PWR_ANGULO)
+    c_pwr = P.DOMO_ALTO + 6.0 - 1.6            # el botón (piezas.botones), de su borde de atrás
+    dedo = m.llevar(cilindro(5.0, c_pwr, 120.0, (r + 5.0) * math.cos(t), (r + 5.0) * math.sin(t)))
+    assert A.vacio_en(dock, dedo) < 1e-3, "no se llega al botón PWR"
+
+
 def _puck_entero():
     return union([piezas.domo(), piezas.carcasa_b()])
 
@@ -200,7 +280,7 @@ def _volcado(solido, grados):
 @pytest.mark.parametrize("movimiento", ["volcar 3°", "volcar 10°", "volcar 30°", "volcar 60°",
                                         "subir 2 mm", "subir 15 mm", "subir 60 mm",
                                         "tirar de frente 5 mm", "tirar de frente 40 mm"])
-def test_el_puck_sale_volcandolo_deslizandolo_o_tirando(movimiento):
+def test_el_puck_sale_volcandolo_deslizandolo_o_tirando(estilo, movimiento):
     """El puck no queda encerrado: sale volcándolo hacia adelante sobre el borde de
     la cuna, deslizándolo para arriba o tirando de frente, sin tocar el dock."""
     m = piezas.marco()
@@ -215,7 +295,7 @@ def test_el_puck_sale_volcandolo_deslizandolo_o_tirando(movimiento):
     assert A.vacio_en(piezas.dock_cuerpo(), m.llevar(movido)) < 1e-3
 
 
-def test_la_chaveta_traba_el_giro():
+def test_la_chaveta_traba_el_giro(estilo):
     """Girado 2° sobre su eje el puck choca: sólo apoya derecho (pogos alineados)."""
     m = piezas.marco()
     for grados in (-2.0, 2.0):
@@ -226,7 +306,7 @@ def test_la_chaveta_traba_el_giro():
     assert y1 < -piezas.R_DOMO + 1.01 and abs(x0 + x1) < 1e-6 and y0 <= -(piezas.R + P.CHAVETA[1]) + 1e-6
 
 
-def test_marca_de_vbus_en_el_puck_y_en_el_dock():
+def test_marca_de_vbus_en_el_puck_y_en_el_dock(estilo):
     a, b = piezas.contacto_vbus()
     assert a < 0 and b == min(bb for _, bb in P.POGOS)   # par de abajo, a la izquierda de frente
     m = piezas.marco()
@@ -313,6 +393,11 @@ def paredes_domo():
     return out
 
 
+def _arriba_del_vl53():
+    mod = piezas.vl53_marco()
+    return mod[:, 3] + (P.VL53_PLACA[1] + 0.4) * mod[:, 1] + piezas._vl53_fondo() * mod[:, 2]
+
+
 def paredes_dock():
     m = piezas.marco()
     w = -m.w   # de la cara de apoyo hacia adentro del dock
@@ -328,14 +413,13 @@ def paredes_dock():
     entre = abs(P.POGOS[0][1] - P.POGOS[1][1]) - alto_hueco
     out.append(("entre los pogos", (m.a_dock([3, b_medio - entre / 2 + 0.05, -2])[0],
                                     m.a_dock([3, b_medio + entre / 2 - 0.05, -2])[0])))
-    y_frente = P.PATA[1]
-    out.append(("frente del VL53L0X", _palito((8, y_frente, 8), (0, 1, 0))))
+    # Las del VL53L0X se calculan con el estilo del test: en las variantes que lo
+    # corren un píxel para atrás ("sensor_atras"), la pared va con él.
+    out.append(("frente del VL53L0X", lambda: _palito((8, piezas.vl53_marco()[1, 3] - P.PARED_FRENTE, 8), (0, 1, 0))))
     out.append(("atrás, al lado del rebaje del USB-C", _palito((8.0, P.BASE[1], 5), (0, -1, 0))))
     out.append(("atrás, arriba del USB-C", _palito((0, P.BASE[1], 12), (0, -1, 0))))
     # Arriba del bolsillo del VL53L0X (inclinado), hasta la cuna.
-    mod = piezas.vl53_marco()
-    arriba = mod[:, 3] + (P.VL53_PLACA[1] + 0.4) * mod[:, 1] + piezas._vl53_fondo() * mod[:, 2]
-    out.append(("arriba del VL53L0X", _palito(arriba + [8, 0, 0.05], (0, 0, 1))))
+    out.append(("arriba del VL53L0X", lambda: _palito(_arriba_del_vl53() + [8, 0, 0.05], (0, 0, 1))))
     x0, x1 = P.LASTRE_X
     out.append(("lastre - canal", _palito((x0, 50, 8), (-1, 0, 0))))
     out.append(("lastre - USB-C", _palito((x0, 58, 5), (-1, 0, 0))))
@@ -350,11 +434,13 @@ def test_paredes_del_domo(donde, palito):
 
 
 @pytest.mark.parametrize("donde,palito", paredes_dock(), ids=[n for n, _ in paredes_dock()])
-def test_paredes_del_dock(donde, palito):
+def test_paredes_del_dock(estilo, donde, palito):
+    if callable(palito):
+        palito = palito()
     assert A.espesor_en(piezas.dock_cuerpo(), *palito), f"{donde}: menos de {P.PARED_MIN} mm"
 
 
-def test_tornillos_de_la_base_no_tocan_fondo():
+def test_tornillos_de_la_base_no_tocan_fondo(estilo):
     dock = piezas.dock_cuerpo()
     t = P.BASE[2]
     asoma = P.TORNILLO_BASE - (t - P.TORNILLO_CABEZA[1] - 0.1)   # lo que entra en el cuerpo
@@ -381,19 +467,40 @@ def test_entra_el_lastre():
 
 
 @pytest.mark.parametrize("con_lastre", [True, False], ids=["con lastre", "sin lastre"])
-def test_centro_de_masa_dentro_de_la_base(con_lastre):
+def test_centro_de_masa_dentro_de_la_base(estilo, con_lastre):
     e = A.estabilidad(con_lastre)
     assert e["margen_mm"] >= 10.0, e
     assert e["vuelco_grados"] >= 20.0, e
 
 
-def test_aguanta_un_toque_en_la_pantalla():
+def test_aguanta_un_toque_en_la_pantalla(estilo):
     # Un toque firme o un deslizamiento: ~1,5 N en el borde de arriba, sin volcarse
     # ni patinar sobre las patitas.
     e = A.empuje(True)
     assert e["vuelco"] >= 1.5 and e["deslizamiento"] >= 1.5, e
     # Y el lastre es lo que lo hace posible.
     assert A.empuje_maximo_n(True) > A.empuje_maximo_n(False) + 0.3
+
+
+def test_empujon_en_lo_mas_alto(estilo):
+    """Un empujón en el punto más alto del cuerpo (la punta de una pinza o el borde
+    de arriba): perpendicular a la pantalla y de costado. Las variantes son más
+    altas que el dock de hoy y, salvo A, más livianas: no llegan a los 1,5 N del
+    toque en la pantalla. Lo que piden estos números está en la tabla del README
+    (B, la más alta y liviana, es la que manda)."""
+    m = piezas.marco()
+    punto = A.lo_mas_alto()
+    perpendicular = A.empuje_en(punto, -m.w)
+    assert perpendicular["vuelco"] >= 1.4 and perpendicular["deslizamiento"] >= 1.5, perpendicular
+    for lado in (-1.0, 1.0):
+        assert A.empuje_en(punto, [lado, 0.0, 0.0])["vuelco"] >= 1.3
+
+
+def test_empuje_en_es_el_empujon_de_la_pantalla(estilo):
+    m = piezas.marco()
+    general = A.empuje_en(A._borde_de_arriba_de_la_pantalla(), -m.w)
+    for clave, valor in A.empuje(True).items():
+        assert general[clave] == pytest.approx(valor)
 
 
 def test_apoya_en_las_patitas():
@@ -410,7 +517,7 @@ def test_apoya_en_las_patitas():
     assert np.ptp(poli[:, 0]) >= 0.85 * P.BASE[0] and np.ptp(poli[:, 1]) >= 0.95 * P.BASE[1]
 
 
-def test_puck_inclinado_y_apoyado_en_la_placa():
+def test_puck_inclinado_y_apoyado_en_la_placa(estilo):
     m = piezas.marco()
     assert math.degrees(math.acos(m.w @ np.array([0.0, -1.0, 0.0]))) == pytest.approx(P.INCLINACION)
     domo = m.llevar(piezas.domo())
@@ -428,7 +535,7 @@ def test_puck_inclinado_y_apoyado_en_la_placa():
 ENCASTRES: dict[tuple[str, str], float] = {}
 
 
-def test_el_conjunto_no_se_pisa():
+def test_el_conjunto_no_se_pisa(estilo):
     conj = piezas.conjunto()
     choques = []
     for (n1, (s1, _, _)), (n2, (s2, _, _)) in itertools.combinations(conj.items(), 2):
@@ -438,7 +545,7 @@ def test_el_conjunto_no_se_pisa():
     assert not choques, choques
 
 
-def test_el_vl53l0x_ve_por_arriba_de_la_mesa():
+def test_el_vl53l0x_ve_por_arriba_de_la_mesa(estilo):
     """El cono del sensor (25°) sale por la ventana sin tocar el dock, el puck ni la
     base, y su borde de abajo sube: no ve la mesa."""
     pos, d = piezas.vl53_sensor()
@@ -450,7 +557,7 @@ def test_el_vl53l0x_ve_por_arriba_de_la_mesa():
     assert all(v < 1e-3 for v in choques.values()), choques
 
 
-def test_entra_entero_el_enchufe_usb_c():
+def test_entra_entero_el_enchufe_usb_c(estilo):
     """Un sobremoldeado de cable del tamaño máximo de la norma llega hasta
     USBC_SOBREMOLDEADO_HASTA del frente del receptáculo sin tocar el cuerpo ni la base."""
     sx, sz = P.USBC_SOBREMOLDEADO
@@ -461,7 +568,7 @@ def test_entra_entero_el_enchufe_usb_c():
     assert A.vacio_en(piezas.dock_base(), enchufe) < 1e-6
 
 
-def test_nada_del_dock_delante_de_la_pantalla():
+def test_nada_del_dock_delante_de_la_pantalla(estilo):
     m = piezas.marco()
     delante = m.caja(-piezas.R, piezas.R, -piezas.R, piezas.R, P.PUCK_ESPESOR - P.FRENTE_LIBRE, 200)
     assert A.vacio_en(piezas.dock_cuerpo(), delante) < 1e-6
@@ -559,10 +666,31 @@ VOLADIZOS = {
     + [("alojamiento de imán", (s * 12, 43.5, 14.7), 10) for s in _X],
 }
 
+# Los que agrega cada variante (además de los de arriba; se buscan primero). En
+# las tres, el VL53L0X va un píxel más atrás ("sensor_atras"): su techo, la
+# ventana y el techo del canal se corren, y en prueba_placa entra la punta del
+# techo del sensor.
 
-@pytest.mark.parametrize("nombre", IMPRIMIBLES)
-def test_sin_voladizos_nuevos(nombre):
-    esperados = VOLADIZOS.get(nombre, [])
+
+def _sensor_atras(y_techo: float, y_ventana: float, y_canal: float, techo: int, canal: int) -> dict:
+    return {
+        "dock_cuerpo": [("techo del VL53L0X (puente de 26, inclinado)", (0, y_techo, 11.9), techo),
+                        ("ventana del VL53L0X", (0, y_ventana, 12.6), 65),
+                        ("techo del canal (puente de 6)", (0, y_canal, 6.0), canal)],
+        "prueba_placa": [("punta del techo del VL53L0X", (0, 19.5, 1.8), 40)],
+    }
+
+
+VOLADIZOS_ESTILO: dict[str, dict[str, list]] = {
+    "A": _sensor_atras(21.8, 13.5, 32.3, 175, 90),
+    "B": _sensor_atras(20.2, 11.7, 31.4, 195, 100),
+    "C": _sensor_atras(21.8, 13.5, 32.3, 175, 90),
+}
+
+
+@pytest.mark.parametrize(**POR_ESTILO)
+def test_sin_voladizos_nuevos(estilo, nombre):
+    esperados = VOLADIZOS_ESTILO.get(estilo, {}).get(nombre, []) + VOLADIZOS.get(nombre, [])
     problemas = []
     for area, centro in A.grupos_voladizo(pieza(nombre)):
         cerca = [(n, tope) for n, c, tope in esperados if np.linalg.norm(centro - np.asarray(c, float)) <= 3.0]

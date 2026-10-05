@@ -30,12 +30,14 @@ def centroide(solido: Manifold) -> np.ndarray:
 
 
 def masas(con_lastre: bool = True) -> list[tuple[str, float, np.ndarray]]:
-    """(nombre, gramos, centro) de cada cosa del conjunto armado, en el marco del dock."""
-    return list(_masas(con_lastre))
+    """(nombre, gramos, centro) de cada cosa del conjunto armado, en el marco del dock
+    (con el dock del estilo de ahora, P.ESTILO)."""
+    return list(_masas(con_lastre, P.ESTILO))
 
 
 @functools.cache
-def _masas(con_lastre: bool) -> tuple:
+def _masas(con_lastre: bool, estilo: str) -> tuple:
+    # ``estilo`` no se usa adentro: está para que el caché guarde una cuenta por estilo.
     out = []
     for nombre, (solido, _, material) in piezas.conjunto().items():
         if material == "pla":
@@ -183,6 +185,84 @@ def empuje(con_lastre: bool = True) -> dict:
 
 def empuje_maximo_n(con_lastre: bool = True) -> float:
     return min(empuje(con_lastre).values())
+
+
+def empuje_en(punto, direccion, con_lastre: bool = True) -> dict:
+    """Como ``empuje``, pero en cualquier punto y dirección (en el marco del dock):
+    el empujón (N) que vuelca el dock sobre algún borde del apoyo y el que lo hace
+    patinar.
+
+    Vuelco: para cada borde del polígono de apoyo, el momento del empujón contra
+    el del peso, alrededor de ese borde (con la parte vertical del empujón, que
+    ayuda o no). Deslizamiento: la parte horizontal contra el roce de las
+    patitas, que crece si el empujón va para abajo."""
+    gramos, cm = centro_de_masa(con_lastre)
+    peso = gramos / 1000 * G
+    p = np.asarray(punto, float)
+    d = np.asarray(direccion, float)
+    d = d / np.linalg.norm(d)
+    poli = poligono_apoyo()
+    vuelco = math.inf
+    for i in range(len(poli)):
+        a, b = poli[i], poli[(i + 1) % len(poli)]
+        e0 = np.array([a[0], a[1], Z_MESA])
+        borde = np.array([b[0] - a[0], b[1] - a[1], 0.0])
+        afuera = np.array([borde[1], -borde[0], 0.0]) / np.linalg.norm(borde)   # el polígono es antihorario
+        eje = np.cross([0.0, 0.0, 1.0], afuera)          # girar así lleva lo de arriba hacia afuera
+        por_newton = eje @ np.cross(p - e0, d)
+        sostiene = -(eje @ np.cross(cm - e0, [0.0, 0.0, -peso]))
+        if por_newton > 1e-9:
+            vuelco = min(vuelco, sostiene / por_newton)
+    horizontal = math.hypot(d[0], d[1])
+    roce = horizontal + P.PATITA_MU * d[2]
+    return {"vuelco": vuelco, "deslizamiento": P.PATITA_MU * peso / roce if roce > 1e-9 else math.inf}
+
+
+def lo_mas_alto() -> np.ndarray:
+    """El punto más alto del cuerpo del dock (donde un roce o un empujón más lo vuelca)."""
+    v, _ = a_malla(piezas.dock_cuerpo())
+    return v[v[:, 2].argmax()]
+
+
+# ---------------------------------------------------------------------------
+# El puck sobre la placa: momentos
+# ---------------------------------------------------------------------------
+
+def placa_hasta_b(a: float = 8.0) -> float:
+    """Hasta qué b (marco del puck) sigue la placa de apoyo detrás del puck, en a =
+    ±``a`` (afuera de la canaleta del parlante). Es el borde sobre el que el puck
+    pivotaría si los resortes de los pogos despegaran su parte de abajo."""
+    m = piezas.marco()
+    dock = piezas.dock_cuerpo()
+    tope = math.inf
+    for lado in (-1, 1):
+        tira = m.caja(lado * a - 0.5, lado * a + 0.5, 0.0, 3 * piezas.R, -0.6, -0.1)
+        trozos = (dock ^ tira).decompose()
+        desde_0 = [t for t in trozos if m.a_puck(a_malla(t)[0])[:, 1].min() < 0.01]
+        if not desde_0:
+            return 0.0
+        tope = min(tope, float(max(m.a_puck(a_malla(t)[0])[:, 1].max() for t in desde_0)))
+    return tope
+
+
+def momentos_placa(br: float = P.IMAN_BR[0]) -> dict:
+    """Momentos (N·mm) alrededor del borde de arriba de donde apoya el puck: el de
+    la placa (``placa_hasta_b``) o, si la placa sigue más arriba, el del puck.
+
+    Retienen: los imanes (sin los de los pogos: peor caso) y la parte del peso
+    que aprieta el puck contra la placa. Despegan: los resortes de los pogos, que
+    empujan la parte de abajo. ``toque``: el empujón (N) perpendicular a la
+    pantalla en su borde de arriba que, sumado a los resortes, lo haría pivotar
+    (infinito si el borde de arriba es el apoyo)."""
+    pivote = min(placa_hasta_b(), piezas.R)
+    iman = fuerza_iman_par(separacion_imanes(), br)
+    retienen = sum(iman * (pivote - b) for _, b in P.IMANES)
+    gramos, cm = masa_puck()
+    retienen += gramos / 1000 * G * math.sin(math.radians(P.INCLINACION)) * (pivote - cm[1])
+    despegan = sum(2 * P.POGO_RESORTE_N * (pivote - b) for _, b in P.POGOS)
+    brazo = piezas.R - pivote
+    toque = (retienen - despegan) / brazo if brazo > 0.01 else math.inf
+    return {"pivote": pivote, "retienen": retienen, "despegan": despegan, "toque": toque}
 
 
 def arrastre_n() -> dict:

@@ -5,7 +5,10 @@
 
 Salidas: design/3d/stl/*.stl, dos 3MF (stl/clawdin_pruebas.3mf con las piezas de
 prueba y stl/clawdin_piezas.3mf con las finales, cada uno acomodado en una cama de
-220 x 220) y design/3d/png/*.png.
+220 x 220) y design/3d/png/*.png, todo con el estilo de P.ESTILO. Además, el cuerpo
+del dock de cada variante en stl/variantes/dock_cuerpo_<letra>.stl, su lámina en
+png/variante_<letra>.png y las tres juntas, con el dock de hoy, en
+png/variantes.png.
 Después de cambiar un parámetro, volvé a correrlo: un test compara los STL del
 repo con lo que sale del código.
 """
@@ -31,6 +34,16 @@ from geometria import a_malla  # noqa: E402
 
 STL = AQUI / "stl"
 PNG = AQUI / "png"
+VARIANTES = STL / "variantes"
+
+
+def variantes() -> list[str]:
+    """Las variantes estéticas del dock (todos los estilos menos el de hoy)."""
+    return [e for e in P.ESTILOS if e != "actual"]
+
+
+def ruta_variante(estilo: str) -> Path:
+    return VARIANTES / f"dock_cuerpo_{estilo}.stl"
 
 
 def guardar_stl(solido, ruta: Path, nombre: str) -> None:
@@ -79,9 +92,15 @@ def acomodar(partes: dict) -> dict[str, tuple[float, float]]:
     return out
 
 
+COLORES_3MF = {piezas.CORAL: "PLA coral", piezas.GRAFITO: "PLA grafito"}
+
+
 def guardar_3mf(partes: dict, ruta: Path) -> None:
-    """Un 3MF con las piezas, en coral, acomodadas en una cama de 220 x 220."""
-    color = "#%02X%02X%02XFF" % piezas.CORAL
+    """Un 3MF con las piezas acomodadas en una cama de 220 x 220, cada una con su
+    color: coral, salvo la base de las variantes (grafito, P.BASE_GRAFITO)."""
+    colores = {n: piezas.color_base() if n == "dock_base" else piezas.CORAL for n in partes}
+    materiales = list(dict.fromkeys(colores.values()))
+    bases = "".join(f'<base name="{COLORES_3MF[c]}" displaycolor="#%02X%02X%02XFF"/>' % c for c in materiales)
     lugar = acomodar(partes)
     objetos, items = [], []
     for i, (nombre, solido) in enumerate(partes.items(), start=2):
@@ -89,7 +108,8 @@ def guardar_3mf(partes: dict, ruta: Path) -> None:
         x0, y0, z0, _, _, _ = solido.bounding_box()
         verts = "".join(f'<vertex x="{a:.4f}" y="{b:.4f}" z="{c:.4f}"/>' for a, b, c in v)
         tris = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in f)
-        objetos.append(f'<object id="{i}" name="{nombre}" type="model" pid="1" pindex="0">'
+        objetos.append(f'<object id="{i}" name="{nombre}" type="model" pid="1" '
+                       f'pindex="{materiales.index(colores[nombre])}">'
                        f'<mesh><vertices>{verts}</vertices><triangles>{tris}</triangles></mesh></object>')
         x, y = lugar[nombre]
         items.append(f'<item objectid="{i}" transform="1 0 0 0 1 0 0 0 1 {x - x0:.3f} {y - y0:.3f} {-z0:.3f}"/>')
@@ -98,7 +118,7 @@ def guardar_3mf(partes: dict, ruta: Path) -> None:
         '<model unit="millimeter" xml:lang="es-AR" '
         'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
         '<metadata name="Title">Clawdin: piezas impresas</metadata>'
-        f'<resources><basematerials id="1"><base name="PLA coral" displaycolor="{color}"/></basematerials>'
+        f'<resources><basematerials id="1">{bases}</basematerials>'
         f'{"".join(objetos)}</resources><build>{"".join(items)}</build></model>'
     )
     tipos = ('<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -126,13 +146,24 @@ def _obj(solido, color):
     return v, f, color
 
 
+def _armado(cara: str = "ojos") -> list:
+    """El conjunto armado (con el estilo de ahora) y la cara en la pantalla:
+    "ojos" (FloatingEyes, la de siempre: fondo negro y ojos naranjas) o "naranja"
+    (OrangeBody: la pantalla coral y los ojos oscuros, como el sprite)."""
+    m = piezas.marco()
+    armado = [_obj(s, c) for s, c, _ in piezas.conjunto().values()]
+    if cara == "naranja":
+        fondo, ojos = piezas.cara_naranja()
+        armado += [_obj(m.llevar(fondo), piezas.CORAL), _obj(m.llevar(ojos), piezas.OSCURO)]
+    else:
+        armado.append(_obj(m.llevar(piezas.ojos_pantalla()), piezas.CORAL))
+    return armado
+
+
 def renders() -> dict[str, "Image"]:
     import render as R
 
-    m = piezas.marco()
-    conj = piezas.conjunto()
-    armado = [_obj(s, c) for s, c, _ in conj.values()]
-    armado.append(_obj(m.llevar(piezas.ojos_pantalla()), piezas.CORAL))
+    armado = _armado()
     dock = [_obj(piezas.dock_cuerpo(), piezas.CORAL)]
     out = {}
     out["conjunto"] = R.mosaico([
@@ -179,6 +210,45 @@ def renders() -> dict[str, "Image"]:
     return out
 
 
+def renders_variantes() -> dict[str, "Image"]:
+    """Una lámina por variante (grande, como la ves vos; chicas, con la cara naranja,
+    de 3/4 y de costado) y png/variantes.png: las tres y el dock de hoy, de frente,
+    con la misma escala. Tres filas: con la cara de siempre, con la cara naranja
+    (OrangeBody) y con la cara naranja sin las líneas de las aristas (más parecido
+    a cómo se ve impresa: de un solo color, las aristas casi no se ven)."""
+    import render as R
+
+    estilos = variantes() + ["actual"]
+    armados, naranjas = {}, {}
+    for estilo in estilos:
+        with piezas.con_estilo(estilo):
+            armados[estilo] = _armado()
+            naranjas[estilo] = _armado("naranja")
+    encuadre = R.limites([o for a in armados.values() for o in a], 0, 30)
+    out = {}
+    for estilo in variantes():
+        nombre = P.CLAWD_ESTILOS[estilo]["nombre"]
+        armado = armados[estilo]
+        grande = R.render(armado, 0, 30, ancho=1000, alto=900,
+                          titulo=f"{estilo}: {nombre}. Como lo ves vos: de frente, desde 30° arriba")
+        chicas = [R.render(naranjas[estilo], 0, 30, ancho=600, alto=300, titulo="con la cara naranja"),
+                  R.render(armado, -32, 18, ancho=600, alto=300, titulo="de 3/4"),
+                  R.render(armado, 90, 4, ancho=600, alto=300, titulo="de costado")]
+        out[f"variante_{estilo}"] = R.lamina(grande, chicas)
+    filas = (("cara de siempre", armados, True), ("cara naranja", naranjas, True),
+             ("cara naranja, sin aristas", naranjas, False))
+    paneles = []
+    for texto, cuales, quiebres in filas:
+        for estilo in estilos:
+            letra, nombre = (estilo, P.CLAWD_ESTILOS[estilo]["nombre"]) if estilo != "actual" else ("hoy", "el de hoy")
+            sangria = " " * (8 + 4 * len(letra))         # el título, a la derecha de la letra
+            panel = R.render(cuales[estilo], 0, 30, ancho=560, alto=540, encuadre=encuadre, quiebres=quiebres,
+                             titulo=f"{sangria}{nombre} · {texto}")
+            paneles.append(R.letra(panel, letra, 44))
+    out["variantes"] = R.mosaico(paneles, len(estilos))
+    return out
+
+
 def _rotulos_de_abajo() -> list:
     """Qué es cada bolsillo en la vista de abajo del dock (los números del armado)."""
     pos, _ = piezas.vl53_sensor()
@@ -209,16 +279,27 @@ def main(argv=None) -> int:
     for archivo, nombres in TRESMF.items():
         guardar_3mf({n: partes[n] for n in nombres}, STL / archivo)
         print(f"stl/{archivo}  {(STL / archivo).stat().st_size / 1024:.0f} KB")
+    VARIANTES.mkdir(exist_ok=True)
+    for estilo in variantes():
+        with piezas.con_estilo(estilo):
+            solido = piezas.dock_cuerpo_para_imprimir()
+        ruta = ruta_variante(estilo)
+        guardar_stl(solido, ruta, f"dock_cuerpo {estilo}")
+        print(f"{ruta.relative_to(AQUI).as_posix()}  {solido.num_tri():6d} triángulos  "
+              f"{solido.volume() / 1000:6.1f} cm³  {ruta.stat().st_size / 1024:6.0f} KB")
 
     if not args.sin_png:
         PNG.mkdir(exist_ok=True)
-        for nombre, imagen in renders().items():
+        for nombre, imagen in {**renders(), **renders_variantes()}.items():
             ruta = PNG / f"{nombre}.png"
             imagen.save(ruta, optimize=True)
             print(f"{ruta.relative_to(AQUI)}  {ruta.stat().st_size / 1024:.0f} KB")
 
     print()
     for linea in resumen():
+        print(linea)
+    print()
+    for linea in resumen_variantes():
         print(linea)
     print(f"Listo en {time.monotonic() - inicio:.0f} s.")
     return 0
@@ -253,6 +334,30 @@ def resumen() -> list[str]:
         f"Con una sola mano el dock patina con {arr['deslizamiento']:.2f} N y se vuelca para adelante con "
         f"{arr['vuelco']:.2f} N: hay que sostenerlo.",
     ]
+
+
+def resumen_variantes() -> list[str]:
+    """Lo que cambia de una variante a otra (para la tabla del README)."""
+    out = []
+    for estilo in P.ESTILOS:
+        with piezas.con_estilo(estilo):
+            m = piezas.marco()
+            cuerpo = piezas.dock_cuerpo()
+            x0, y0, z0, x1, y1, z1 = cuerpo.bounding_box()
+            gramos = {n: g for n, g, _ in analisis.masas(False)}["dock_cuerpo"]
+            est, emp = analisis.estabilidad(True), analisis.empuje(True)
+            alto = analisis.lo_mas_alto()
+            perp = analisis.empuje_en(alto, -m.w)
+            costado = analisis.empuje_en(alto, [1.0, 0.0, 0.0])
+            mom = analisis.momentos_placa()
+            out.append(f"Estilo {estilo}: cuerpo de {x1 - x0:.0f} x {y1 - y0:.0f} x {z1 - z0:.0f} mm, "
+                       f"{gramos:.0f} g; conjunto {est['gramos']:.0f} g, margen {est['margen_mm']:.1f} mm, "
+                       f"vuelca a {est['vuelco_grados']:.0f}°, empujón en la pantalla: vuelca con "
+                       f"{emp['vuelco']:.2f} N y patina con {emp['deslizamiento']:.2f} N; en lo más alto "
+                       f"(z = {alto[2]:.0f}): {perp['vuelco']:.2f} N de frente y {costado['vuelco']:.2f} N "
+                       f"de costado. Placa hasta b = {mom['pivote']:.1f}: retienen {mom['retienen']:.1f} "
+                       f"contra {mom['despegan']:.1f} N·mm, toque {mom['toque']:.2f} N.")
+    return out
 
 
 if __name__ == "__main__":
