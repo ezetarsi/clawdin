@@ -6,8 +6,9 @@ del archivo, relativa a la carpeta desde donde corre ``app.py``:
 * LLM: ``core/providers/llm/<type>/<type>.py``  (clase ``LLMProvider``)
 * TTS: ``core/providers/tts/<type>.py``         (clase ``TTSProvider``)
 * ASR: ``core/providers/asr/<type>.py``         (clase ``ASRProvider``)
+* Memoria: ``core/providers/memory/<type>/<type>.py``  (clase ``MemoryProvider``)
 
-Este script copia ahí los tres puentes de Clawdin (archivos chiquitos que
+Este script copia ahí los cuatro puentes de Clawdin (archivos chiquitos que
 importan el paquete ``clawdin``) y aplica el parche de los intents en
 ``core/handle/intentHandler.py``. Es idempotente.
 
@@ -68,6 +69,12 @@ BRIDGES: tuple[Bridge, ...] = (
         "clawdin_asr",
         PACKAGE_DIR / "asr" / "server_plugin" / "clawdin_asr.py",
         Path("core") / "providers" / "asr" / "clawdin_asr.py",
+    ),
+    Bridge(
+        "Memory",
+        "clawdin_memory",
+        PACKAGE_DIR / "memory" / "server_plugin" / "clawdin_memory.py",
+        Path("core") / "providers" / "memory" / "clawdin_memory" / "clawdin_memory.py",
     ),
 )
 

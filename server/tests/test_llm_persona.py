@@ -160,9 +160,9 @@ def test_persona_rules_for_voice_honesty_and_tools():
     assert not re.search(r"https?://|www\.", template)
 
 
-def test_identity_is_an_innocent_little_crab():
+def test_identity_is_a_little_crab_and_an_old_friend():
     identity = persona.CLAWDIN_IDENTITY.lower()
-    for word in ("cangrejito", "robot", "tierno", "inocente", "clawd"):
+    for word in ("cangrejito", "robot", "clawd", "desde hace años", "confianza"):
         assert word in identity
 
 

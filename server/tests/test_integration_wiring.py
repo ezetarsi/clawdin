@@ -143,7 +143,9 @@ def test_real_initialize_modules_builds_our_providers(installed_tree):
     assert llm.client is not None
 
     assert type(modules["intent"]).__module__.endswith("function_call")
-    assert type(modules["memory"]).__module__.endswith("nomem")
+    memory_mod = importlib.import_module("clawdin.memory.provider")
+    assert isinstance(modules["memory"], memory_mod.ClawdinMemoryProvider)
+    assert sys.modules["core.providers.memory.clawdin_memory.clawdin_memory"].__file__.startswith(str(root))
 
 
 @needs_xiaozhi

@@ -53,6 +53,14 @@ PROMPT_ECHO_MIN_RATIO = 0.8
 # "Claudina" no entran (después de la i tiene que terminar en n, m o ng).
 NAME = "Clawdin"
 _NAME_VARIANTS = re.compile(r"\b[cg]l[aáoó][uw]?[dgw]?[ií](?:ng|n|m)\b", re.IGNORECASE)
+# "Claudio" es un nombre de verdad: se corrige sólo cuando es a Clawdin a quien
+# le hablan: después de un saludo al principio ("Hola Claudio"), al principio
+# y con coma ("Claudio, ¿qué hora es?") o al final después de una coma ("¿Qué
+# hora es, Claudio?"). "Claudio y yo fuimos al cine" o "mi primo Claudio" se dejan.
+_GREETING = r"(?:hola|che|ey|eh|oye|ok|dale|buen día|buenos días|buenas(?: tardes| noches)?|chau|gracias)"
+_CLAUDIO_AFTER_GREETING = re.compile(rf"^(\W*{_GREETING}\W+)claudio\b", re.IGNORECASE)
+_CLAUDIO_START = re.compile(r"^(\W*)claudio(?=\s*[,.!?]|\s*$)", re.IGNORECASE)
+_CLAUDIO_END = re.compile(r"(,\s*)claudio(?=\W*$)", re.IGNORECASE)
 
 # Frases que Whisper "escucha" en el ruido o el silencio (vienen de los
 # subtítulos con los que se entrenó). Se comparan normalizadas y enteras.
@@ -139,7 +147,10 @@ def normalize_phrase(text: str) -> str:
 
 def fix_name(text: str) -> str:
     """Las variantes de "Clawdin" que inventa Whisper pasan a "Clawdin"."""
-    return _NAME_VARIANTS.sub(NAME, text)
+    text = _NAME_VARIANTS.sub(NAME, text)
+    for pattern in (_CLAUDIO_AFTER_GREETING, _CLAUDIO_START, _CLAUDIO_END):
+        text = pattern.sub(lambda m: m.group(1) + NAME, text, count=1)
+    return text
 
 
 @dataclass

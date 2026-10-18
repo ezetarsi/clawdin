@@ -40,6 +40,7 @@ SERVER_BOUND_MODULES = (
     "clawdin.llm.provider",
     "clawdin.tts.provider",
     "clawdin.asr.provider",
+    "clawdin.memory.provider",
     "clawdin.intents.xiaozhi_hook",
 )
 

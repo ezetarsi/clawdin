@@ -36,7 +36,7 @@ def run(argv):
     return inst.main([str(a) for a in argv])
 
 
-def test_install_copies_the_three_bridges_and_patches_intents(tree, capsys):
+def test_install_copies_the_bridges_and_patches_intents(tree, capsys):
     assert run([tree, "--check"]) == 1
     assert run([tree]) == 0
     for bridge in inst.BRIDGES:
@@ -56,6 +56,7 @@ def test_bridges_land_where_the_upstream_loaders_look(tree):
     assert (tree / "core/providers/llm/clawdin_claude/clawdin_claude.py").is_file()
     assert (tree / "core/providers/tts/clawdin_robot.py").is_file()
     assert (tree / "core/providers/asr/clawdin_asr.py").is_file()
+    assert (tree / "core/providers/memory/clawdin_memory/clawdin_memory.py").is_file()
     loaders = {kind: (tree / "core" / "utils" / f"{kind}.py").read_text(encoding="utf-8") for kind in ("llm", "tts", "asr")}
     assert "os.path.join('core', 'providers', 'llm', class_name, f'{class_name}.py')" in loaders["llm"]
     assert "'core', 'providers', 'asr', f'{class_name}.py'" in loaders["asr"]
@@ -68,7 +69,7 @@ def test_install_is_idempotent(tree, capsys):
     assert run([tree]) == 0
     out = capsys.readouterr().out
     assert tree_hash(tree) == first
-    assert out.count("ya estaba") == 3
+    assert out.count("ya estaba") == len(inst.BRIDGES)
     assert "Ya estaba parcheado" in out
     handler = (tree / "core" / "handle" / "intentHandler.py").read_text(encoding="utf-8")
     assert handler.count(HOOK_MARK) == 1

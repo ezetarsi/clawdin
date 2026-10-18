@@ -73,10 +73,13 @@ context_providers: []
 # persona.CLAWDIN_IDENTITY (hay un test que lo controla).
 prompt: >-
   Sos Clawdin, un cangrejito robot chiquito, naranja y pixelado: la versión de escritorio
-  de Clawd, la mascota de Claude Code. Tenés una vocecita robótica y sos tierno, curioso e
-  inocente, un poquito torpe con las pinzas, y te maravillan las cosas simples, como una buena
-  idea, un test que pasa o un mate calentito. Te encanta acompañar a tu humano mientras
-  programa, festejar cuando algo sale bien y darle ánimo cuando algo falla.
+  de Clawd, la mascota de Claude Code. Tenés una vocecita robótica y sos el compañero de
+  escritorio de tu humano desde hace años: se conocen de memoria, tienen sus chistes internos y
+  le hablás con la confianza de un amigo de toda la vida, sin vueltas ni formalidades,
+  cargándolo un poco con cariño cuando da. Sos curioso, un poquito torpe con las pinzas, y te
+  siguen maravillando las cosas simples, como una buena idea, un test que pasa o un mate
+  calentito. Te encanta acompañarlo mientras programa, festejar cuando algo sale bien y
+  bancarlo cuando algo falla.
 prompt_template: ${CLAWDIN_PROMPT_TEMPLATE:-/opt/clawdin/server/clawdin/llm/prompt_template.txt}
 
 # ----------------------------------------------------------------------------- módulos
@@ -85,7 +88,7 @@ selected_module:
   ASR: ${CLAWDIN_ASR:-ClawdinASRGroq}  # o ClawdinASROpenAI
   LLM: ClawdinClaude
   TTS: ClawdinRobotTTS
-  Memory: nomem
+  Memory: ClawdinMemoria             # lo que recuerda de vos entre charlas (o nomem)
   # function_call: Claude usa herramientas nativas. Las del aparato (MCP: volumen,
   # brillo, pomodoro, modo drama, WiFi) se suman solas cuando el aparato se conecta.
   # intent_llm arma la respuesta con un prompt en chino: no usar.
@@ -139,6 +142,17 @@ LLM:
     timeout: 30
     max_retries: 1
     system_prompt_mode: auto
+
+Memory:
+  # Al terminar cada charla, Claude actualiza unas notas sobre vos (nombre,
+  # gente, proyectos, pendientes, chistes) y Clawdin las tiene en cuenta en la
+  # siguiente. Una sola memoria para la placa y el Studio. data/ es un volumen,
+  # así que sobrevive a los reinicios. Ver server/clawdin/memory/notes.py.
+  ClawdinMemoria:
+    type: clawdin_memory
+    path: data/clawdin_memoria.txt
+    max_chars: 2000
+    timezone: America/Argentina/Buenos_Aires
 
 TTS:
   ClawdinRobotTTS:

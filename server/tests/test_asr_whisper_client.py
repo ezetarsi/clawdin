@@ -232,6 +232,13 @@ def test_clean_keeps_real_speech(raw):
         ("CLAWDÍN", "Clawdin"),
         ("Clauding", "Clawdin"),
         ("Hola Clawdin", "Hola Clawdin"),
+        # "Claudio" sólo cuando le hablan a Clawdin.
+        ("Claudio, ¿qué hora es?", "Clawdin, ¿qué hora es?"),
+        ("Hola Claudio.", "Hola Clawdin."),
+        ("¡Hola, Claudio!", "¡Hola, Clawdin!"),
+        ("Che claudio, poné un pomodoro", "Che Clawdin, poné un pomodoro"),
+        ("¿Qué hora es, Claudio?", "¿Qué hora es, Clawdin?"),
+        ("Buenas tardes, Claudio", "Buenas tardes, Clawdin"),
     ],
 )
 def test_clean_fixes_how_whisper_spells_clawdin(raw, expected):
@@ -245,6 +252,8 @@ def test_clean_fixes_how_whisper_spells_clawdin(raw, expected):
         "Estoy programando con Claude Code",
         "Le pregunté a Claude",
         "Mi primo Claudio",
+        "Hoy vino Claudio a casa",
+        "Claudio y yo fuimos al cine",
         "Claudina vino ayer",
         "El clarín suena",
         "Poné algo de Gladys",
