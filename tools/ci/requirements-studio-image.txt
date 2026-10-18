@@ -1,11 +1,12 @@
 # Lo que necesitan los tests de la API del Studio con las versiones de la imagen
 # del server (ghcr.io/xinnan-tech/xiaozhi-esp32-server:server_0.9.7, Python 3.10):
 # las fija main/xiaozhi-server/requirements.txt de upstream (aiohttp, edge_tts,
-# numpy) y deploy/requirements-clawdin.txt (pedalboard). Lo usa el job
+# numpy), deploy/requirements-clawdin.txt (pedalboard) y deploy/Dockerfile
+# (edge-tts, que pisa la de upstream). Lo usa el job
 # "studio-python-3-10" de .github/workflows/tests.yml.
 
 aiohttp==3.13.2
-edge-tts==7.2.6
+edge-tts==7.3.1
 numpy==1.26.4
 pedalboard==0.9.24
 PyYAML==6.0.3

@@ -28,6 +28,11 @@ RUN pip install --no-cache-dir -i https://pypi.org/simple \
         -r /opt/clawdin/requirements-clawdin.txt \
         -c /opt/xiaozhi-esp32-server/requirements.txt
 
+# edge-tts: upstream fija 7.2.6, pero desde oct-2026 Microsoft le contesta 403 a todo
+# lo anterior a 7.3.1 (cambió el Sec-MS-GEC-Version) y Clawdin se queda mudo. Va aparte
+# porque el -c de arriba lo traba en 7.2.6; sus dependencias ya están en la imagen.
+RUN pip install --no-cache-dir -i https://pypi.org/simple edge-tts==7.3.1
+
 COPY server/clawdin /opt/clawdin/server/clawdin
 COPY server/config.example.yaml /opt/clawdin/config.template.yaml
 
