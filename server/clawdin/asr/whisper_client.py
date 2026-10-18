@@ -47,6 +47,13 @@ DEFAULT_PROMPT = "Clawdin, Claude Code, pomodoro, mate."
 # El eco del prompt se descarta sólo si es (casi) el prompt entero.
 PROMPT_ECHO_MIN_RATIO = 0.8
 
+# Aun con el prompt, Whisper escribe el nombre como "Claudín", "Glawim",
+# "Clodín", "Cloudin"... Se corrige a "Clawdin": [cg]l + a/o (con u/w) +
+# d/g/w opcional + i + n/m/ng, palabra entera. "Claude", "Claudio" y
+# "Claudina" no entran (después de la i tiene que terminar en n, m o ng).
+NAME = "Clawdin"
+_NAME_VARIANTS = re.compile(r"\b[cg]l[aáoó][uw]?[dgw]?[ií](?:ng|n|m)\b", re.IGNORECASE)
+
 # Frases que Whisper "escucha" en el ruido o el silencio (vienen de los
 # subtítulos con los que se entrenó). Se comparan normalizadas y enteras.
 DEFAULT_IGNORED_PHRASES: tuple[str, ...] = (
@@ -128,6 +135,11 @@ def normalize_phrase(text: str) -> str:
     no_marks = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
     cleaned = re.sub(r"[^\w\s]", " ", no_marks.lower())
     return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def fix_name(text: str) -> str:
+    """Las variantes de "Clawdin" que inventa Whisper pasan a "Clawdin"."""
+    return _NAME_VARIANTS.sub(NAME, text)
 
 
 @dataclass
@@ -315,7 +327,8 @@ class WhisperClient:
         raise AssertionError("unreachable")  # pragma: no cover
 
     def clean(self, text: str) -> str:
-        """Descarta alucinaciones conocidas y el eco del prompt; si no, devuelve el texto."""
+        """Descarta alucinaciones conocidas y el eco del prompt; si no, devuelve el
+        texto con el nombre de Clawdin bien escrito."""
         norm = normalize_phrase(text)
         if not norm:
             return ""
@@ -325,7 +338,7 @@ class WhisperClient:
             return ""
         if self._is_prompt_echo(norm):
             return ""
-        return text.strip()
+        return fix_name(text.strip())
 
     def _is_prompt_echo(self, norm: str) -> bool:
         """El prompt entero, o un pedazo que es casi todo el prompt."""

@@ -218,6 +218,42 @@ def test_clean_keeps_real_speech(raw):
     assert client.clean(raw) == raw
 
 
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        # Las que salieron en Hablar el 2026-10-18.
+        ("Hola, Claudín.", "Hola, Clawdin."),
+        ("Hola, Glawim.", "Hola, Clawdin."),
+        ("Hola Claudín, ¿qué hora es?", "Hola Clawdin, ¿qué hora es?"),
+        ("claudin poné un pomodoro", "Clawdin poné un pomodoro"),
+        ("Clodín", "Clawdin"),
+        ("Cloudin, contame un chiste", "Clawdin, contame un chiste"),
+        ("Glaudín", "Clawdin"),
+        ("CLAWDÍN", "Clawdin"),
+        ("Clauding", "Clawdin"),
+        ("Hola Clawdin", "Hola Clawdin"),
+    ],
+)
+def test_clean_fixes_how_whisper_spells_clawdin(raw, expected):
+    client = wc.WhisperClient(wc.WhisperSettings(api_key="k"))
+    assert client.clean(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "Estoy programando con Claude Code",
+        "Le pregunté a Claude",
+        "Mi primo Claudio",
+        "Claudina vino ayer",
+        "El clarín suena",
+        "Poné algo de Gladys",
+    ],
+)
+def test_fix_name_leaves_other_words_alone(raw):
+    assert wc.fix_name(raw) == raw
+
+
 def test_default_prompt_is_only_vocabulary():
     # Nadie le dice esto a Clawdin como orden: el eco se puede descartar sin
     # perder frases reales.
