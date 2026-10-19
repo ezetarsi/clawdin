@@ -151,7 +151,7 @@ Memory:
   ClawdinMemoria:
     type: clawdin_memory
     path: data/clawdin_memoria.txt
-    max_chars: 2000
+    max_chars: 5000
     timezone: America/Argentina/Buenos_Aires
 
 TTS:

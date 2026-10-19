@@ -25,8 +25,8 @@ from typing import Any, Iterable
 from clawdin.llm.persona import WEEKDAYS_ES, spanish_date
 
 DEFAULT_PATH = "data/clawdin_memoria.txt"
-DEFAULT_MAX_CHARS = 2000
-SUMMARY_MAX_TOKENS = 1200
+DEFAULT_MAX_CHARS = 5000
+SUMMARY_MAX_TOKENS = 2000
 
 SUMMARY_SYSTEM = """Sos la memoria de Clawdin, un cangrejito robot que acompaña a su humano desde hace años. Te paso lo que Clawdin ya recordaba y la charla que acaban de tener. Devolvé la memoria actualizada.
 
