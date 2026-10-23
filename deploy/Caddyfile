@@ -30,6 +30,11 @@
 #
 # Las variables {$...} las reemplaza Caddy al leer el archivo (vienen del
 # environment del servicio en docker-compose.yml).
+#
+# Además, en el mismo VPS: el sitio de la inmobiliaria (INMO_DOMAIN, por defecto
+# inmo.ezetarsi.com.ar) -> inmo:8081, un Caddy aparte que sólo sirve los archivos
+# estáticos de INMO_SITE_DIR (ver el servicio inmo en docker-compose.yml). No
+# comparte nada con Clawdin.
 
 {$CLAWDIN_DOMAIN} {
 	@desconocido {
@@ -68,4 +73,10 @@
 	handle {
 		reverse_proxy studio:8080
 	}
+}
+
+# El sitio de la inmobiliaria (estático, sin formularios que guarden nada).
+{$INMO_DOMAIN:inmo.ezetarsi.com.ar} {
+	encode zstd gzip
+	reverse_proxy inmo:8081
 }
