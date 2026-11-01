@@ -129,7 +129,7 @@ jobs:
           trap 'rm -f .env' EXIT
           docker compose -f docker-compose.yml config --quiet
           docker compose -f docker-compose.yml -f docker-compose.lan.yml config --quiet
-          docker compose -f docker-compose.yml config --services | sort | tr '\n' ' ' | grep -qx 'caddy studio xiaozhi '
+          docker compose -f docker-compose.yml config --services | sort | tr '\n' ' ' | grep -qx 'caddy inmo studio xiaozhi '
 
       - name: Validar el Caddyfile con caddy:2 (con y sin MAC)
         working-directory: deploy

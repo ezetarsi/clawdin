@@ -193,7 +193,7 @@ Lo que está hecho y probado en la PC:
 - **Claude Code en el aparato**, por dos caminos: BLE con Claude Desktop (Hardware Buddy) y, lejos de la compu, el relay por MQTT con TLS y HMAC.
 - **El puck y el dock impresos en 3D**, diseñados por código (falta imprimirlos).
 
-Para despertarlo, por ahora: un toque corto en BOOT o la palabra de fábrica de xiaozhi, "ni hao Xiaozhi" (你好小智). "Hola Clawdin" necesita un modelo propio (v3).
+Para despertarlo: "Hola Clawdin" o un toque corto en BOOT. La frase la reconoce MultiNet7 en inglés, sin modelo entrenado (ver `firmware/clawdin/README.md`).
 
 Lo que falta para cerrar v1:
 

@@ -7,7 +7,7 @@ Cómo se mueven los datos entre el aparato, el servidor de voz, Clawdin Studio, 
 ```
 ┌──────────────────────────── Clawdin (ESP32-S3, firmware xiaozhi + Clawdin) ───────────────────────────┐
 │                                                                                                       │
-│  micrófono ─▶ AFE (AEC, wake word de fábrica) ─▶ Opus 16 kHz ──────────────┐                           │
+│  micrófono ─▶ AFE (AEC) + MultiNet ("Hola Clawdin") ─▶ Opus 16 kHz ────────┐                           │
 │  parlante  ◀─ Opus 24 kHz ◀────────────────────────────────────────────┐   │                           │
 │                                                                        │   │   WebSocket (wss)         │
 │  xiaozhi Application ─ estado, emociones, textos ─┐                    │   │                           │

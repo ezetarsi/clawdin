@@ -253,6 +253,9 @@ def test_the_studio_api_is_tested_with_the_image_python_and_aiohttp():
             name, sep, version = line.split("#")[0].strip().partition("==")
             if sep:
                 wanted[name.lower().replace("_", "-")] = version.strip()
+        # Lo que el Dockerfile reinstala encima de upstream (edge-tts).
+        dockerfile = (REPO / "deploy" / "Dockerfile").read_text(encoding="utf-8")
+        wanted.update(re.findall(r"pip install [^\n]*?\b(edge-tts)==([\w.]+)", dockerfile))
         for name in ("aiohttp", "edge-tts", "numpy"):
             assert pins[name] == wanted[name], f"{name}: la imagen trae {wanted[name]}"
     clawdin = dict(line.split("==") for line in (REPO / "deploy" / "requirements-clawdin.txt").read_text(encoding="utf-8").splitlines()

@@ -51,10 +51,16 @@ log:
 delete_audio: true
 # Segundos sin voz antes de cortar la sesión.
 close_connection_no_voice_time: 120
-# La palabra de activación de fábrica del aparato llega como "你好小智". Con el
-# saludo de fábrica, el server contestaría con frases y audios en chino; así el
-# aparato se despierta y escucha, sin decir nada (modo oficina).
+# La palabra de activación del aparato ("Hola Clawdin", MultiNet en inglés:
+# ver firmware/clawdin/README.md) llega como texto; el server le saca espacios
+# y signos. Con el saludo de fábrica contestaría con frases y audios en chino;
+# así el aparato se despierta y escucha, sin decir nada (modo oficina). Si el
+# texto no está en esta lista, el server se lo pasa a Claude como pregunta.
+# "你好小智" queda para un firmware viejo con la palabra de fábrica.
 enable_greeting: false
+wakeup_words:
+  - "HolaClawdin"
+  - "你好小智"
 enable_wakeup_words_response_cache: false
 enable_stop_tts_notify: false
 # Al cortar por silencio, el server le pediría al LLM una despedida con un
