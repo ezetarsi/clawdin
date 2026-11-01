@@ -16,6 +16,7 @@ xiaozhi sigue haciendo todo lo de voz (micrófono, wake word, WebSocket con el s
 | `director/gesture_ids.h` | Los ids de gestos que usa el director | No |
 | `render/frame_compositor.*` | Rasteriza los rectángulos del motor de caras en franjas RGB565 y calcula qué franjas cambiaron | No |
 | `render/pixel_font.*` | Fuente de 5 × 7 en mayúsculas para los carteles (WiFi, activación, el comando del permiso) | No |
+| `game/snake_game.*` | La viborita: el tablero, la víbora, las manzanas, el dibujo y los deslizamientos del táctil | No |
 | `display/face_bridge.*` | Aplica las órdenes del director al `FaceEngine` (alternativas, cortes, `after`) | No |
 | `display/clawdin_face_display.*` | El `Display` de xiaozhi: tarea de dibujo, táctil, brillo, sensores, persistencia | Sí |
 | `drivers/qmi8658.*` | Lectura mínima del acelerómetro QMI8658 | Sí |
@@ -134,7 +135,7 @@ Copia las carpetas (las dos placas, cada una en la suya), agrega las placas a `m
 ### A mano
 
 1. Copiar:
-   - `firmware/clawdin/` (director, render, display, drivers, ble, relay, cmake) a `main/clawdin/` (como el instalador: `cmake/clawdin.cmake` compila las fuentes de `ble/` y `relay/` sin condición)
+   - `firmware/clawdin/` (director, render, display, drivers, ble, relay, game, cmake) a `main/clawdin/` (como el instalador: `cmake/clawdin.cmake` compila las fuentes de `ble/` y `relay/` sin condición)
    - `firmware/face/include` y `firmware/face/src` a `main/clawdin_face/`
    - `firmware/clawdin/boards/clawdin-amoled-1.75/` a `main/boards/clawdin-amoled-1.75/`
    - lo mismo a `main/boards/clawdin-amoled-1.75c/`, y encima los archivos de `firmware/clawdin/boards/clawdin-amoled-1.75c/` (su `config.json`, con `"type": "clawdin-amoled-1.75c"`). Cada placa necesita su carpeta: xiaozhi saca el `BOARD_TYPE` que reporta el aparato del `config.json` de esa carpeta, y el OTA de xiaozhi-server busca las actualizaciones por ese modelo. Con una sola carpeta, las dos placas recibirían el firmware de la otra.

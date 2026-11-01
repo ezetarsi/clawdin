@@ -34,6 +34,7 @@
 #include "frame_compositor.h"
 #include "gesture_director.h"
 #include "motion_classifier.h"
+#include "snake_game.h"
 
 namespace clawdin {
 
@@ -115,6 +116,14 @@ public:
     bool drama_mode();
     bool SoundsAllowed();
 
+    // ---- Games (MCP self.game.start) ----------------------------------------
+    // La viborita takes the whole screen: swipes steer, a tap after losing
+    // starts another round. It ends with BOOT, the wake word, a permission
+    // prompt, or a while without playing. Returns false for an unknown game.
+    bool StartGame(const char* name);
+    void StopGame();
+    bool game_active();
+
 protected:
     bool Lock(int timeout_ms = 0) override;
     void Unlock() override;
@@ -134,6 +143,9 @@ private:
     void ClearPanel();
     void LoadProgress();
     void SaveProgressIfNeeded(uint32_t now);
+    void TickGame(uint32_t now, VoiceState voice, bool voice_changed);  // with the lock held
+    void EndGame(uint32_t now, const char* why);                       // with the lock held
+    void HandleGameTouch(SwipeTracker::Gesture gesture, uint32_t now);  // with the lock held
     static uint32_t NowMs();
 
     ClawdinDisplayConfig cfg_;
@@ -154,6 +166,12 @@ private:
     uint32_t notification_until_ = 0;
     VoiceState last_voice_ = VoiceState::Unknown;
     int update_percent_ = -1;
+    SnakeGame snake_;
+    bool game_active_ = false;
+    uint32_t game_started_ms_ = 0;
+    uint32_t game_input_ms_ = 0;  // last swipe or tap
+    int snake_saved_best_ = 0;    // what NVS has
+    bool boot_swallow_up_ = false;  // the BOOT press that ended a game
 
     // Render task only.
     FrameCompositor compositor_;
@@ -179,9 +197,13 @@ private:
     bool saved_born_ = false;
     int saved_celebrations_ = 0;
     bool touch_down_ = false;
+    bool touch_for_game_ = false;  // this press began during a game
     int touch_misses_ = 0;
     float touch_x_ = 12.0f;
     float touch_y_ = 12.0f;
+    int touch_px_x_ = 0;  // the same point in screen pixels (the game's swipes)
+    int touch_px_y_ = 0;
+    SwipeTracker swipe_;
 
     std::atomic<uint8_t> user_brightness_{75};
     std::atomic<int32_t> pairing_passkey_{-1};  // -1: no pairing in progress

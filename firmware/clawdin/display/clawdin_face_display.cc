@@ -31,6 +31,12 @@ constexpr uint32_t kVolumePollMs = 500;
 constexpr uint32_t kSaveEveryMs = 5 * 60 * 1000;
 constexpr const char* kNvsNamespace = "clawdin";
 constexpr int kPairingMinBrightness = 60;  // the passkey must be readable (pocket, night)
+// La viborita.
+constexpr uint32_t kGameReadyTimeoutMs = 60 * 1000;  // nobody swiped: back to the face
+constexpr uint32_t kGameOverTimeoutMs = 30 * 1000;   // lost and nobody tapped for another
+constexpr uint32_t kGameRestartGuardMs = 600;        // the tap that killed it is not "another"
+constexpr uint32_t kGameWakeGraceMs = 1500;          // the voice session that started it
+constexpr int kGameMinBrightness = 20;               // playable at night or at brightness 0
 
 VoiceState MapState(DeviceState state) {
     switch (state) {
@@ -72,6 +78,23 @@ void FaceFill(void* user, int x, int y, int w, int h, Rgb color, uint8_t alpha) 
         y += target->dy;
     }
     target->comp->AddRect(x, y, w, h, color.r, color.g, color.b, alpha);
+}
+
+void GameRect(void* user, int x, int y, int w, int h, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    static_cast<FrameCompositor*>(user)->AddRect(x, y, w, h, r, g, b, a);
+}
+
+void GameText(void* user, int x, int y, int scale, uint8_t r, uint8_t g, uint8_t b, const char* ascii) {
+    static_cast<FrameCompositor*>(user)->AddText(x, y, scale, r, g, b, ascii);
+}
+
+bool EqualsIgnoreCase(const char* a, const char* b) {
+    for (; *a != '\0' && *b != '\0'; a++, b++) {
+        const char ca = (*a >= 'A' && *a <= 'Z') ? static_cast<char>(*a - 'A' + 'a') : *a;
+        const char cb = (*b >= 'A' && *b <= 'Z') ? static_cast<char>(*b - 'A' + 'a') : *b;
+        if (ca != cb) return false;
+    }
+    return *a == *b;
 }
 
 uint64_t ParseU64(const std::string& s) {
@@ -280,7 +303,16 @@ void ClawdinFaceDisplay::DrainBootEdges() {
     while (tail != head) {
         const BootEdge edge = boot_ring_[tail % kBootRing];
         if (edge.down) {
-            director_.OnBootDown(edge.ms);
+            if (game_active_) {
+                // BOOT ends the game; its release must not reach the director
+                // (a press it never saw).
+                EndGame(edge.ms, "BOOT");
+                boot_swallow_up_ = true;
+            } else {
+                director_.OnBootDown(edge.ms);
+            }
+        } else if (boot_swallow_up_) {
+            boot_swallow_up_ = false;
         } else {
             director_.OnBootUp(edge.ms);
         }
@@ -355,6 +387,83 @@ bool ClawdinFaceDisplay::SoundsAllowed() {
 }
 
 // ---------------------------------------------------------------------------
+// Games
+
+bool ClawdinFaceDisplay::StartGame(const char* name) {
+    const char* n = name != nullptr ? name : "";
+    if (!(n[0] == '\0' || EqualsIgnoreCase(n, "snake") || EqualsIgnoreCase(n, "viborita"))) {
+        ESP_LOGW(TAG, "Unknown game '%s'", n);
+        return false;
+    }
+    DisplayLockGuard lock(this);
+    const uint32_t now = NowMs();
+    snake_.Reset(esp_random());  // keeps the record
+    game_active_ = true;
+    game_started_ms_ = now;
+    game_input_ms_ = now;
+    ESP_LOGI(TAG, "Viborita: start (record %d)", snake_.best());
+    return true;
+}
+
+void ClawdinFaceDisplay::StopGame() {
+    DisplayLockGuard lock(this);
+    if (game_active_) EndGame(NowMs(), "MCP");
+}
+
+bool ClawdinFaceDisplay::game_active() {
+    DisplayLockGuard lock(this);
+    return game_active_;
+}
+
+void ClawdinFaceDisplay::EndGame(uint32_t now, const char* why) {
+    if (!game_active_) return;
+    game_active_ = false;
+    ESP_LOGI(TAG, "Viborita: end (%s) after %u s, %d apples, record %d", why,
+             static_cast<unsigned>((now - game_started_ms_) / 1000), snake_.score(), snake_.best());
+}
+
+void ClawdinFaceDisplay::TickGame(uint32_t now, VoiceState voice, bool voice_changed) {
+    if (!game_active_) return;
+    // Anything more important than a game takes the screen back.
+    if (director_.open_prompt() != nullptr) {
+        EndGame(now, "permission prompt");
+        return;
+    }
+    if (IsSystemTextState(voice)) {
+        EndGame(now, "system");
+        return;
+    }
+    // "Hola Clawdin" (or BOOT through xiaozhi) opens a new conversation: the
+    // face is back to listen. The session that asked for the game is closing
+    // when the game starts, hence the grace period.
+    if (voice_changed && voice == VoiceState::Connecting && now - game_started_ms_ > kGameWakeGraceMs) {
+        EndGame(now, "wake word");
+        return;
+    }
+    const uint32_t events = snake_.Tick(now);
+    if ((events & (kSnakeDied | kSnakeWon)) != 0) {
+        ESP_LOGI(TAG, "Viborita: %s with %d apples (record %d)", (events & kSnakeWon) ? "won" : "lost",
+                 snake_.score(), snake_.best());
+    }
+    if (snake_.phase() == SnakePhase::Ready && now - game_input_ms_ > kGameReadyTimeoutMs) {
+        EndGame(now, "nobody played");
+    } else if (snake_.phase() == SnakePhase::Over && now - snake_.over_since_ms() > kGameOverTimeoutMs &&
+               now - game_input_ms_ > kGameOverTimeoutMs) {
+        EndGame(now, "game over");
+    }
+}
+
+void ClawdinFaceDisplay::HandleGameTouch(SwipeTracker::Gesture gesture, uint32_t now) {
+    if (!game_active_ || gesture.kind == SwipeTracker::Kind::None) return;
+    game_input_ms_ = now;
+    if (gesture.kind == SwipeTracker::Kind::Swipe) {
+        snake_.Steer(gesture.dir, now);
+    } else if (snake_.phase() == SnakePhase::Over && now - snake_.over_since_ms() >= kGameRestartGuardMs) {
+        snake_.Reset(esp_random());  // a tap after losing: another round
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Persistence
 
 void ClawdinFaceDisplay::LoadProgress() {
@@ -369,6 +478,8 @@ void ClawdinFaceDisplay::LoadProgress() {
     p.born = settings.GetBool("born", false);
     director_.RestoreProgress(p);
     director_.SetMode(settings.GetInt("mode", 0) == 1 ? Mode::Drama : Mode::Office, NowMs());
+    snake_saved_best_ = settings.GetInt("snake_best", 0);
+    snake_.set_best(snake_saved_best_);
     saved_level_ = director_.level();
     saved_born_ = p.born;
     saved_celebrations_ = p.celebrations_today;
@@ -430,6 +541,7 @@ void ClawdinFaceDisplay::RenderLoop() {
         ActionCallback action_cb;
         int target = 0;
         bool record_pixels = false;
+        int snake_best_to_save = -1;
         uint32_t now = 0;
         const int64_t work_start_us = esp_timer_get_time();
         {
@@ -441,7 +553,8 @@ void ClawdinFaceDisplay::RenderLoop() {
             now = NowMs();
             DrainBootEdges();
             const VoiceState voice = MapState(Application::GetInstance().GetDeviceState());
-            if (voice != last_voice_) {
+            const bool voice_changed = voice != last_voice_;
+            if (voice_changed) {
                 if (voice != VoiceState::Upgrading) update_percent_ = -1;
                 last_voice_ = voice;
                 director_.OnVoiceState(voice, now);
@@ -450,6 +563,7 @@ void ClawdinFaceDisplay::RenderLoop() {
             // The passkey is drawn over the prompt's banner (RecordFrame).
             director_.SetBannerCovered(pairing_passkey_.load() >= 0);
             director_.Tick(now);
+            TickGame(now, voice, voice_changed);
 
             FaceCommand cmd;
             while (director_.PollCommand(&cmd)) {
@@ -467,12 +581,26 @@ void ClawdinFaceDisplay::RenderLoop() {
             if (band_buf_[0] != nullptr && pairing_passkey_.load() >= 0 && target < kPairingMinBrightness) {
                 target = kPairingMinBrightness;
             }
+            if (band_buf_[0] != nullptr && game_active_) {
+                // Playing: the user's brightness, whatever the director wants
+                // (night dimming, the idle nap).
+                const int user = user_brightness_.load();
+                target = user < kGameMinBrightness ? kGameMinBrightness : user;
+            }
             if (target > 0 && !screen_on_) {
                 screen_on_ = true;
                 compositor_.ForceFullRedraw();  // the panel RAM may be stale
             }
             record_pixels = screen_on_ && band_buf_[0] != nullptr;
             RecordFrame(now, record_pixels);
+            if (snake_.best() > snake_saved_best_) {
+                snake_best_to_save = snake_.best();
+                snake_saved_best_ = snake_best_to_save;
+            }
+        }
+        if (snake_best_to_save >= 0) {
+            Settings settings(kNvsNamespace, true);
+            settings.SetInt("snake_best", snake_best_to_save);
         }
 
         for (int i = 0; i < n_decisions; i++) {
@@ -570,6 +698,20 @@ void ClawdinFaceDisplay::RecordFrame(uint32_t now, bool pixels) {
     int orbit_dy = 0;
     PixelOrbitOffset(now, cfg_.orbit_step_ms, &orbit_dx, &orbit_dy);
     OrbitFill target{&compositor_, orbit_dx, orbit_dy, cfg_.width, cfg_.height};
+
+    if (game_active_) {
+        // The game owns the screen; the face keeps its clock running.
+        compositor_.BeginFrame();
+        face_.render(now, nullptr, nullptr);
+        snake_.Render(now, cfg_.width, cfg_.height, orbit_dx, orbit_dy, GameRect, GameText, &compositor_);
+        const int32_t game_passkey = pairing_passkey_.load();
+        if (game_passkey >= 0) {
+            AddPairingOverlay(&compositor_, static_cast<uint32_t>(game_passkey), orbit_dx, orbit_dy);
+        }
+        compositor_.EndFrame();
+        bridge_.AfterRender(&director_, now);
+        return;
+    }
 
     compositor_.BeginFrame();
     face_.render(now, FaceFill, &target);
@@ -680,15 +822,28 @@ void ClawdinFaceDisplay::PollTouch(uint32_t now) {
         const float cx = x / cell;
         const float cy = y / cell;
         DisplayLockGuard lock(this);
+        // A press belongs to whoever had the screen when it began: the game
+        // or the director (which must see every press it gets released).
         if (!touch_down_) {
             touch_down_ = true;
-            director_.OnTouchDown(cx, cy, now);
+            touch_for_game_ = game_active_;
+            if (touch_for_game_) {
+                HandleGameTouch(swipe_.Down(x, y), now);
+            } else {
+                director_.OnTouchDown(cx, cy, now);
+            }
         } else if (std::fabs(cx - touch_x_) > 0.02f || std::fabs(cy - touch_y_) > 0.02f) {
-            director_.OnTouchMove(cx, cy, now);
+            if (touch_for_game_) {
+                HandleGameTouch(swipe_.Move(x, y), now);
+            } else {
+                director_.OnTouchMove(cx, cy, now);
+            }
         }
-        face_.setPointer(cx, cy, true, now);
+        if (!touch_for_game_) face_.setPointer(cx, cy, true, now);
         touch_x_ = cx;
         touch_y_ = cy;
+        touch_px_x_ = x;
+        touch_px_y_ = y;
     } else if (touch_down_) {
         // The CST9217 sometimes drops a single report mid-drag: wait for two
         // empty reads before calling it a release (keeps ring drags intact).
@@ -696,7 +851,12 @@ void ClawdinFaceDisplay::PollTouch(uint32_t now) {
             touch_down_ = false;
             touch_misses_ = 0;
             DisplayLockGuard lock(this);
-            director_.OnTouchUp(touch_x_, touch_y_, now);
+            if (touch_for_game_) {
+                HandleGameTouch(swipe_.Up(touch_px_x_, touch_px_y_), now);
+            } else {
+                director_.OnTouchUp(touch_x_, touch_y_, now);
+            }
+            touch_for_game_ = false;
         }
     }
 }

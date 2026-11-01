@@ -225,7 +225,7 @@ def firmware_tools() -> dict[str, str]:
 # y actualizar el README.
 PENDING_FIRMWARE_TOOLS = {
     "self.timer.start", "self.timer.cancel", "self.timer.status",
-    "self.alarm.set", "self.alarm.cancel", "self.game.start", "self.microphone.mute",
+    "self.alarm.set", "self.alarm.cancel", "self.microphone.mute",
 }
 
 

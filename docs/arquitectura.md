@@ -138,7 +138,7 @@ Tiempo hasta la primera palabra, estimado: VAD 0,2 s + ASR (sin medir desde el V
 
 - Cero tokens. Hora, fecha, volumen, brillo, clima, "chau", "callate", micrófono, pomodoro, timers, alarmas y la viborita.
 - Las herramientas del aparato se llaman por MCP: `call_mcp_tool` si el aparato las lista, o un `tools/call` crudo si están ocultas para el LLM.
-- Timers, alarmas, micrófono y viborita todavía no existen en el firmware: Clawdin dice "Uy, eso todavía no lo sé hacer" (v2) y en esa conexión ya no pregunta "¿De cuánto tiempo?". Un test compara la lista de herramientas de los intents con el código del firmware.
+- Timers, alarmas y micrófono todavía no existen en el firmware: Clawdin dice "Uy, eso todavía no lo sé hacer" (v2) y en esa conexión ya no pregunta "¿De cuánto tiempo?". Un test compara la lista de herramientas de los intents con el código del firmware.
 - El clima no frena el turno: el texto reconocido se manda al aparato antes de consultar Open-Meteo, que corre en segundo plano.
 - "Callate" corta lo que está diciendo (`handleAbortMessage`) y cierra la sesión.
 

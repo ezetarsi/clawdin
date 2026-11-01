@@ -17,7 +17,7 @@
 # reports and what xiaozhi-server's OTA matches) from that folder's config.json.
 #
 # Expected layout inside the xiaozhi checkout:
-#   main/clawdin/        <- firmware/clawdin  (director, render, display, drivers, ble, relay)
+#   main/clawdin/        <- firmware/clawdin  (director, render, display, drivers, ble, relay, game)
 #   main/clawdin_face/   <- firmware/face     (include/, src/)
 #   main/boards/clawdin-amoled-1.75/   <- firmware/clawdin/boards/clawdin-amoled-1.75
 #   main/boards/clawdin-amoled-1.75c/  <- the same files + boards/clawdin-amoled-1.75c/config.json
@@ -44,6 +44,7 @@ list(APPEND SOURCES
     "${CLAWDIN_DIR}/director/motion_classifier.cc"
     "${CLAWDIN_DIR}/render/frame_compositor.cc"
     "${CLAWDIN_DIR}/render/pixel_font.cc"
+    "${CLAWDIN_DIR}/game/snake_game.cc"
     "${CLAWDIN_DIR}/display/face_bridge.cc"
     "${CLAWDIN_DIR}/display/clawdin_face_display.cc"
     "${CLAWDIN_DIR}/drivers/qmi8658.cc"
@@ -75,5 +76,6 @@ list(APPEND INCLUDE_DIRS
     "${CLAWDIN_DIR}/drivers"
     "${CLAWDIN_DIR}/relay"
     "${CLAWDIN_DIR}/ble"
+    "${CLAWDIN_DIR}/game"
     "${CLAWDIN_FACE_DIR}/include"
 )

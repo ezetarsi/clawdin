@@ -59,12 +59,18 @@ SOURCES += [
     os.path.join(HERE, "test_pocket_alert.cc"),
 ]
 
+SOURCES += [
+    os.path.join(CLAWDIN, "game", "snake_game.cc"),
+    os.path.join(HERE, "test_snake.cc"),
+]
+
 INCLUDES = [
     os.path.join(CLAWDIN, "director"),
     os.path.join(CLAWDIN, "render"),
     os.path.join(CLAWDIN, "ble"),
     HERE,
     os.path.join(CLAWDIN, "relay"),
+    os.path.join(CLAWDIN, "game"),
     GENERATED,
 ]
 

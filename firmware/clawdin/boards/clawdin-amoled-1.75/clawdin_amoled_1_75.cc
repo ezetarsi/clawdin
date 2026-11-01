@@ -404,6 +404,15 @@ private:
                 display_->SetDramaMode(properties["enabled"].value<bool>());
                 return true;
             });
+
+        mcp_server.AddTool("self.game.start",
+            "Start a game on Clawdin's touch screen. The only game is 'snake' (la viborita): use "
+            "it when the user asks to play la viborita / snake. The user plays by swiping on the "
+            "screen; BOOT or the wake word ends it.",
+            PropertyList({Property("name", kPropertyTypeString, std::string("snake"))}),
+            [this](const PropertyList& properties) -> ReturnValue {
+                return display_->StartGame(properties["name"].value<std::string>().c_str());
+            });
     }
 
 public:

@@ -177,7 +177,7 @@ clawdin_intents:
   pomodoro_default_minutes: 25
   pomodoro_max_minutes: 120
   stop_closes_session: true
-  # Timers, alarmas, la viborita y silenciar el micrófono todavía no existen en
+  # Timers, alarmas y silenciar el micrófono todavía no existen en
   # el firmware: si se piden, Clawdin dice "Uy, eso todavía no lo sé hacer"
   # (no inventa ni gasta tokens). Se pueden apagar acá para que esas frases
   # vayan a Claude.
