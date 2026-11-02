@@ -12,8 +12,9 @@ What it does (idempotent, safe to run again after updating Clawdin):
   4. main/CMakeLists.txt: adds the Clawdin branches to the board chain
   5. main/Kconfig.projbuild: adds the two board types and enables device AEC for them
   6. main/audio/wake_words/custom_wake_word.cc: also listens for the phrases of
-     game/voice_commands.h (more wake phrases, la viborita's directions) and
-     hands the ones that are not "wake" to clawdin::DispatchVoiceCommand
+     game/voice_commands.h (more wake phrases, la viborita's directions), uses
+     its threshold, and hands the ones that are not "wake" to
+     clawdin::DispatchVoiceCommand
 
 The patched files keep their newline style (CRLF or LF). It refuses to touch a
 folder named third_party (D:\\clawdin\\third_party is the read-only reference
@@ -76,6 +77,13 @@ WAKE_WORD_PATCHES = (
 #if __has_include("voice_commands.h")
 #include "voice_commands.h"
 #define CLAWDIN_VOICE_COMMANDS 1
+#endif
+""", "after"),
+    ("    multinet_->set_det_threshold(multinet_model_data_, threshold_);\n", """#ifdef CLAWDIN_VOICE_COMMANDS
+    if (clawdin::VoiceThreshold() > 0.0f) {
+        threshold_ = clawdin::VoiceThreshold();
+        multinet_->set_det_threshold(multinet_model_data_, threshold_);
+    }
 #endif
 """, "after"),
     ("    esp_mn_commands_clear();\n", """#ifdef CLAWDIN_VOICE_COMMANDS

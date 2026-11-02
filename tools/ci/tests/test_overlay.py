@@ -325,7 +325,8 @@ def test_custom_wake_word_listens_for_clawdin_phrases(tree):
     original = (XIAOZHI_REF / "main" / "audio" / "wake_words" / "custom_wake_word.cc").read_text(encoding="utf-8")
     assert text.count('#if __has_include("voice_commands.h")') == 1
     assert text.count("clawdin::VoiceCommands()") == 1
+    assert text.count("clawdin::VoiceThreshold()") == 2
     assert text.count("clawdin::DispatchVoiceCommand(command.action)") == 1
     # Sólo agrega: sin las líneas de Clawdin queda igual que upstream.
-    assert len(text.splitlines()) - len(original.splitlines()) == 20
+    assert len(text.splitlines()) - len(original.splitlines()) == 26
     assert (tree / "main" / "clawdin" / "game" / "voice_commands.h").is_file()

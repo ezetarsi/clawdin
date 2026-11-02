@@ -506,6 +506,8 @@ private:
     // la viborita's directions in Spanish and in English.
     void InitializeVoiceCommands() {
         static constexpr const char* kWakeText = "Hola Clawdin";  // what the server gets
+        // Eze's "Hola Claudín" scored 0.11 to 0.15 (the notebook's voice, 0.24).
+        clawdin::SetVoiceThreshold(0.08f);
         clawdin::AddVoiceCommand("ola claudeen", kWakeText, "wake");
         clawdin::AddVoiceCommand("claudito", kWakeText, "wake");
         static constexpr const char* kDirections[][2] = {
@@ -541,6 +543,10 @@ public:
         clawdin::relay::Start(display_);  // Claude Code over MQTT (docs/relay.md)
     }
 
+    // ES7210 gain, up from xiaozhi's 30 dB: the wake word has to be heard from
+    // across the desk (the chip goes up to 37.5).
+    static constexpr float kMicGainDb = 36.0f;
+
     virtual AudioCodec* GetAudioCodec() override {
         static BoxAudioCodec audio_codec(
             i2c_bus_,
@@ -554,7 +560,8 @@ public:
             AUDIO_CODEC_PA_PIN,
             AUDIO_CODEC_ES8311_ADDR,
             AUDIO_CODEC_ES7210_ADDR,
-            AUDIO_INPUT_REFERENCE);
+            AUDIO_INPUT_REFERENCE,
+            kMicGainDb);
         return &audio_codec;
     }
 

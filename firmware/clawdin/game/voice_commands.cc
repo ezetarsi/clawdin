@@ -11,6 +11,11 @@ std::vector<VoiceCommand>& Commands() {
     return commands;
 }
 
+float& Threshold() {
+    static float threshold = 0.0f;
+    return threshold;
+}
+
 VoiceCommandHandler& Handler() {
     static VoiceCommandHandler handler;
     return handler;
@@ -26,6 +31,10 @@ void AddVoiceCommand(const std::string& phrase, const std::string& text, const s
 }
 
 const std::vector<VoiceCommand>& VoiceCommands() { return Commands(); }
+
+void SetVoiceThreshold(float threshold) { Threshold() = threshold > 0.0f && threshold < 1.0f ? threshold : 0.0f; }
+
+float VoiceThreshold() { return Threshold(); }
 
 void SetVoiceCommandHandler(VoiceCommandHandler handler) { Handler() = std::move(handler); }
 

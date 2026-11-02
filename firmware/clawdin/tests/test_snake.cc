@@ -416,3 +416,11 @@ TEST(voice_command_actions_map_to_directions) {
     CHECK(!ParseSnakeDirection("wake", &d));
     CHECK(d == SnakeDir::Right);
 }
+
+TEST(voice_threshold_only_takes_sensible_values) {
+    SetVoiceThreshold(0.08f);
+    CHECK(std::fabs(VoiceThreshold() - 0.08f) < 1e-6f);
+    SetVoiceThreshold(1.5f);
+    CHECK(VoiceThreshold() == 0.0f);  // back to the config's
+    SetVoiceThreshold(0.0f);
+}

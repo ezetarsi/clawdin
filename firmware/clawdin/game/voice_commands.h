@@ -29,6 +29,12 @@ struct VoiceCommand {
 void AddVoiceCommand(const std::string& phrase, const std::string& text, const std::string& action);
 const std::vector<VoiceCommand>& VoiceCommands();
 
+// MultiNet's detection threshold for every phrase (the config's
+// CONFIG_CUSTOM_WAKE_WORD_THRESHOLD lives in the assets, which only change
+// over USB). 0 keeps the config's. Set it before the audio service starts.
+void SetVoiceThreshold(float threshold);
+float VoiceThreshold();
+
 // Runs on the audio task: keep it short (no locks the audio could wait on).
 using VoiceCommandHandler = std::function<void(const std::string& action)>;
 void SetVoiceCommandHandler(VoiceCommandHandler handler);
