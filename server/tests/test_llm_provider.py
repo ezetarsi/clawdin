@@ -676,6 +676,64 @@ def test_model_and_max_tokens_are_configurable():
     assert transport.last["output_config"] == {"effort": "low"}
 
 
+# ---------------------------------------------------------------------------
+# Personalidad elegida en el Studio (settings.json)
+# ---------------------------------------------------------------------------
+
+
+def _system_text(params: dict) -> str:
+    system = params.get("system", "")
+    return system if isinstance(system, str) else "".join(block["text"] for block in system)
+
+
+def test_studio_personality_goes_before_the_context(tmp_path, monkeypatch):
+    settings = tmp_path / "settings.json"
+    monkeypatch.setenv("STUDIO_SETTINGS_FILE", str(settings))
+    provider, _ = _provider(text_response("🙂 Hola"))
+    plain, _ = provider.build_request(_dialogue({"role": "user", "content": "hola"}), None)
+    assert persona.STUDIO_STYLE_TAG not in _system_text(plain)
+    assert plain["max_tokens"] == 200
+
+    settings.write_text(json.dumps({"personality": {"tone": "tierno", "talk": "mucho"}}), encoding="utf-8")
+    params, _ = provider.build_request(_dialogue({"role": "user", "content": "hola"}), None)
+    text = _system_text(params)
+    assert persona.TONE_LINES["tierno"] in text and persona.TALK_LINES["mucho"] in text
+    assert text.index(f"<{persona.STUDIO_STYLE_TAG}>") < text.index(persona.CONTEXT_MARKER)
+    stable, volatile = persona.split_for_cache(text)
+    assert persona.STUDIO_STYLE_TAG in stable and persona.STUDIO_STYLE_TAG not in volatile
+    assert params["max_tokens"] == 320, "con 'habla mucho' no se corta a la cuarta oración"
+
+    # Se lee en cada pedido: el cambio vale desde la respuesta siguiente.
+    settings.write_text(json.dumps({"personality": {"tone": "serio", "talk": "poco"}}), encoding="utf-8")
+    params, _ = provider.build_request(_dialogue({"role": "user", "content": "hola"}), None)
+    text = _system_text(params)
+    assert persona.TONE_LINES["serio"] in text and persona.TALK_LINES["poco"] in text
+    assert persona.TONE_LINES["tierno"] not in text
+    assert params["max_tokens"] == 200
+
+
+def test_studio_personality_can_be_turned_off_and_skips_helper_calls(tmp_path, monkeypatch):
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"personality": {"tone": "gracioso"}}), encoding="utf-8")
+    monkeypatch.setenv("STUDIO_SETTINGS_FILE", str(settings))
+    provider, _ = _provider(text_response("🙂 Hola"), studio_personality=False)
+    params, _ = provider.build_request(_dialogue({"role": "user", "content": "hola"}), None)
+    assert persona.STUDIO_STYLE_TAG not in _system_text(params)
+    provider, _ = _provider(text_response("🙂 Hola"))
+    params, _ = provider.build_request(
+        [{"role": "system", "content": "Resumí en JSON."}, {"role": "user", "content": "x"}], None, persona=False
+    )
+    assert persona.STUDIO_STYLE_TAG not in _system_text(params), "la memoria y los intents no llevan personalidad"
+
+
+def test_studio_style_block_is_empty_for_the_usual_personality():
+    assert persona.studio_style_block({"tone": "normal", "talk": "normal"}) == ""
+    assert persona.studio_style_block(None) == ""
+    assert persona.apply_studio_style("sin marcador", {"tone": "gracioso"}).endswith(f"</{persona.STUDIO_STYLE_TAG}>")
+    once = persona.apply_studio_style("a\n<contexto>\nb", {"tone": "gracioso"})
+    assert persona.apply_studio_style(once, {"tone": "gracioso"}) == once
+
+
 
 # ---------------------------------------------------------------------------
 # Contrato con el bucle real de ConnectionHandler.chat (consume_like_server lo copia)

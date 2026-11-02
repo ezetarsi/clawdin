@@ -9,8 +9,9 @@ del archivo, relativa a la carpeta desde donde corre ``app.py``:
 * Memoria: ``core/providers/memory/<type>/<type>.py``  (clase ``MemoryProvider``)
 
 Este script copia ahí los cuatro puentes de Clawdin (archivos chiquitos que
-importan el paquete ``clawdin``) y aplica el parche de los intents en
-``core/handle/intentHandler.py``. Es idempotente.
+importan el paquete ``clawdin``) y aplica dos parches: el de los intents en
+``core/handle/intentHandler.py`` y el de los ajustes del Studio al aparato
+(``clawdin.device_sync``) en ``core/handle/helloHandle.py``. Es idempotente.
 
 Uso:
 
@@ -88,6 +89,15 @@ def _apply_patch_main(argv: list[str]) -> tuple[int, str]:
     return code, out.getvalue().strip()
 
 
+def _hello_patch_main(argv: list[str]) -> tuple[int, str]:
+    from clawdin.device_sync import hello_patch
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        code = hello_patch.main(argv)
+    return code, out.getvalue().strip()
+
+
 def looks_like_xiaozhi_server(server_dir: Path) -> bool:
     return (server_dir / "app.py").is_file() and (server_dir / "core" / "providers").is_dir()
 
@@ -113,6 +123,9 @@ def check(server_dir: Path) -> list[str]:
     code, output = _apply_patch_main([str(server_dir), "--check"])
     if code != 0:
         problems.append(f"intents: core/handle/intentHandler.py {output or 'sin parchear'}")
+    code, output = _hello_patch_main([str(server_dir), "--check"])
+    if code != 0:
+        problems.append(f"device_sync: core/handle/helloHandle.py {output or 'sin parchear'}")
     return problems
 
 
@@ -130,6 +143,8 @@ def install(server_dir: Path, *, add_path: str | None = None, dry_run: bool = Fa
     if dry_run:
         code, output = _apply_patch_main([str(server_dir), "--check"])
         log("intents: " + ("ya estaba parcheado" if code == 0 else "se aplicaría el parche"))
+        code, output = _hello_patch_main([str(server_dir), "--check"])
+        log("device_sync: " + ("ya estaba parcheado" if code == 0 else "se aplicaría el parche"))
         return 0
 
     argv = [str(server_dir)]
@@ -137,6 +152,10 @@ def install(server_dir: Path, *, add_path: str | None = None, dry_run: bool = Fa
         argv += ["--add-path", add_path]
     code, output = _apply_patch_main(argv)
     log(f"intents: {output}")
+    if code != 0:
+        return code
+    code, output = _hello_patch_main(argv)
+    log(f"device_sync: {output}")
     if code != 0:
         return code
 

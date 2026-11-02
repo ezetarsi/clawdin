@@ -16,6 +16,7 @@ Cambios respecto de la placa original:
 - VBUS del AXP2101: detecta el dock (`en_casa` y `upa`).
 - Sin apagado automático a los 5 minutos en batería: el modo bolsillo mantiene vivas las notificaciones.
 - Herramientas MCP: `self.clawdin.start_pomodoro`, `self.clawdin.stop_pomodoro`, `self.clawdin.set_drama_mode` y `self.game.start` (la viborita: ocupa toda la pantalla, se juega deslizando el dedo o diciendo "arriba", "abajo", "izquierda" o "derecha" (más lenta: la voz tarda), un toque después de perder arranca otra; la terminan BOOT, "Hola Clawdin", un permiso de Claude Code o un rato sin jugar; el récord queda guardado).
+- Herramientas "sólo del usuario" para Clawdin Studio: `self.clawdin.get_settings`, `self.clawdin.set_night_hours`, `self.clawdin.wifi_add` y `self.clawdin.wifi_remove` (ver `firmware/clawdin/README.md`, "Herramientas MCP nuevas").
 - BLE "Claude Clawdin" con Claude Desktop (`ble/`, [docs/ble.md](../../../../docs/ble.md)): la placa lo arranca con `StartBuddyBle`, y su `config.json` prende Bluetooth con NimBLE.
 - Relay de Claude Code por MQTT (`relay/`, [docs/relay.md](../../../../docs/relay.md)): la placa lo arranca con `clawdin::relay::Start` y le ofrece primero cada decisión de un permiso `r-...`.
 - Consola primaria por USB-Serial-JTAG (`CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y`; en el S3 de fábrica es la UART y el USB-C sólo escribe): el USB-C lee comandos, como la línea del relay.

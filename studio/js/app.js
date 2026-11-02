@@ -6,12 +6,14 @@ import { loginMood, mascotsQuiet, mountMascot, renderMascot, setMascotsQuiet } f
 import { icon } from './pixel.js';
 import { findRoute, parseHash, ROUTES } from './router.js';
 import * as consoleSection from './sections/console.js';
+import * as deviceSection from './sections/device.js';
 import * as firmwareSection from './sections/firmware.js';
 import * as hablarSection from './sections/hablar.js';
 import * as homeSection from './sections/home.js';
-import { mountSoon } from './sections/soon.js';
+import * as personalitySection from './sections/personality.js';
 import * as updatesSection from './sections/updates.js';
 import * as voiceSection from './sections/voice.js';
+import * as wifiSection from './sections/wifi.js';
 import { badge, broadcastFaceTheme, confirmDialog, createToaster, errorText } from './ui.js';
 
 export const SECTIONS = {
@@ -21,9 +23,9 @@ export const SECTIONS = {
   actualizaciones: updatesSection.mount,
   voz: voiceSection.mount,
   hablar: hablarSection.mount,
-  personalidad: mountSoon('personalidad'),
-  dispositivo: mountSoon('dispositivo'),
-  wifi: mountSoon('wifi'),
+  personalidad: personalitySection.mount,
+  dispositivo: deviceSection.mount,
+  wifi: wifiSection.mount,
 };
 
 const THEME_KEY = 'clawdin-studio-theme';
@@ -55,11 +57,9 @@ export function renderLogin({ message = '' } = {}) {
 
 export function renderNav(activeId) {
   const item = (route) => html`<li><a href="#${route.path}" class="nav-link"${route.id === activeId ? html` aria-current="page"` : ''}>
-      ${icon(route.icon)}<span>${route.label}</span>${route.group === 'v2' ? html`<span class="nav-soon">pronto</span>` : ''}
+      ${icon(route.icon)}<span>${route.label}</span>
     </a></li>`;
-  return html`<ul class="nav-list">${ROUTES.filter((r) => r.group === 'v1').map(item)}</ul>
-    <p class="nav-group" id="nav-v2">Próximamente</p>
-    <ul class="nav-list" aria-labelledby="nav-v2">${ROUTES.filter((r) => r.group === 'v2').map(item)}</ul>`;
+  return html`<ul class="nav-list">${ROUTES.map(item)}</ul>`;
 }
 
 export function renderShell(theme, { quiet = false } = {}) {

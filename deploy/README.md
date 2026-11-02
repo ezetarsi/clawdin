@@ -16,15 +16,16 @@ Se despliega con Docker Compose, igual que upstream, más Caddy para el TLS.
                                                     └─────────┘    │   /files, /api/voice/ws ─────┼─▶ xiaozhi (Hablar,
                                                      TLS y         └──────────────────────────────┘   red interna)
                                                      Device-Id      volúmenes compartidos:
-                                                     en /xiaozhi    studio-data (voz, firmware)
+                                                     en /xiaozhi    studio-data (ajustes, firmware)
                                                                     ota-bin (la versión del OTA)
+                                                                    device-state (cómo está Clawdin)
 ```
 
 ## Qué hay acá
 
 | Archivo | Para qué |
 |---|---|
-| `Dockerfile` | Parte de la imagen oficial `server_0.9.7`, instala `anthropic` y `pedalboard`, copia `server/clawdin`, la página del Studio (`studio/`) y las muestras de voz, y aplica `install_into_server` (puentes + parche de intents). La misma imagen corre el server de voz y el Studio. |
+| `Dockerfile` | Parte de la imagen oficial `server_0.9.7`, instala `anthropic` y `pedalboard`, copia `server/clawdin`, la página del Studio (`studio/`) y las muestras de voz, y aplica `install_into_server` (puentes + parches de intents y de `helloHandle.py` para los ajustes del aparato). La misma imagen corre el server de voz y el Studio. |
 | `entrypoint.sh` | En cada arranque del server de voz arma `data/.config.yaml` desde `server/config.example.yaml` y el `.env`, y verifica la instalación. El Studio no lo usa. |
 | `docker-compose.yml` | Servicios `xiaozhi` y `studio` (sin puertos publicados) y `caddy` (80/443). |
 | `docker-compose.lan.yml` | Para probar en la red local sin dominio ni TLS. |
@@ -108,8 +109,9 @@ La única excepción es `/xiaozhi/ota/download/`: el firmware de xiaozhi (`Ota::
 | Volumen | Dónde se monta | Qué tiene |
 |---|---|---|
 | `xiaozhi-data` | `data/` en xiaozhi | `data/.config.yaml` (con `CLAWDIN_AUTH_KEY`, se arma en cada arranque) y lo que guarde el server. El Studio no lo monta. |
-| `studio-data` | `data/studio/` en los dos (en xiaozhi, de sólo lectura) | `settings.json` (la voz elegida: el TTS la lee en cada frase), el firmware subido (`firmware/<versión>/`) y el cache de muestras. |
+| `studio-data` | `data/studio/` en los dos (en xiaozhi, de sólo lectura) | `settings.json` (la voz elegida, que el TTS lee en cada frase; la personalidad, que el LLM lee en cada respuesta; y lo pedido para el aparato, que se aplica cuando Clawdin se conecta, con las contraseñas WiFi hasta que las toma), el firmware subido (`firmware/<versión>/`) y el cache de muestras. |
 | `ota-bin` | `data/bin/` en los dos (en xiaozhi, de sólo lectura) | `<placa>_<versión>.bin` (por ejemplo `clawdin-amoled-1.75_0.2.0.bin`): la versión que ofrece el OTA. La escribe el Studio. |
+| `device-state` | `data/device/` en los dos (en el Studio, de sólo lectura) | `status.json`: lo que contó Clawdin la última vez que se conectó (versión, batería, volumen, brillo, redes, cuándo) y qué cambios del Studio ya aplicó. Lo escribe xiaozhi (`clawdin.device_sync`). |
 | `xiaozhi-tmp` | `tmp/` en xiaozhi | Logs del server de voz (`tmp/server.log`). |
 | `caddy-data`, `caddy-config` | Caddy | Certificados. |
 
@@ -122,6 +124,7 @@ Para guardar una copia de lo del Studio: `docker run --rm -v clawdin_studio-data
 | Ver logs | `docker compose logs -f xiaozhi` (y `studio`, `caddy`) |
 | Cambiar la voz | En el Studio, sección *Voz* (vale desde la frase siguiente). `CLAWDIN_TTS_PRESET` del `.env` es la que se usa mientras no elijas una ahí. |
 | Publicar firmware nuevo | En el Studio, *Actualizaciones*: subir el .zip de GitHub Actions y *Usar para el OTA*. Clawdin la baja al prenderse. |
+| Ajustes del aparato | En el Studio, *Personalidad y horarios*, *Dispositivo* y *Redes WiFi*. Lo del aparato se aplica la próxima vez que Clawdin se conecta (despertalo); `docker compose logs xiaozhi \| grep device_sync` muestra qué aplicó. |
 | Cambiar de ASR | `CLAWDIN_ASR=ClawdinASROpenAI` y `OPENAI_API_KEY` en `.env` |
 | Actualizar Clawdin | `git pull && docker compose up -d --build` |
 | Ver la config generada | `docker compose exec xiaozhi cat data/.config.yaml`. Las claves de las APIs quedan como `${VARIABLE}` (se leen del entorno), pero `CLAWDIN_AUTH_KEY` está escrita: no la compartas |
@@ -209,7 +212,7 @@ nginx no acepta guiones bajos en nombres de encabezado por defecto, pero `Device
 
 1. Python 3.10 y `ffmpeg`, `libopus0`, `tzdata` del sistema.
 2. `git clone --branch v0.9.7 https://github.com/xinnan-tech/xiaozhi-esp32-server` y, en `main/xiaozhi-server`, un venv con `pip install -r requirements.txt` y `pip install -r <clawdin>/deploy/requirements-clawdin.txt -c requirements.txt`.
-3. `PYTHONPATH=<clawdin>/server python -m clawdin.deploy.install_into_server <xiaozhi-server>`.
+3. `PYTHONPATH=<clawdin>/server python -m clawdin.deploy.install_into_server <xiaozhi-server>` (puentes y los dos parches: intents y `helloHandle.py`).
 4. Una unidad de systemd con `WorkingDirectory=<xiaozhi-server>`, `EnvironmentFile=<clawdin>/deploy/.env`, `Environment=PYTHONPATH=<clawdin>/server TZ=America/Argentina/Buenos_Aires CLAWDIN_PROMPT_TEMPLATE=<clawdin>/server/clawdin/llm/prompt_template.txt`, `ExecStartPre=<venv>/bin/python -m clawdin.deploy.render_config --template <clawdin>/server/config.example.yaml --output <xiaozhi-server>/data/.config.yaml` y `ExecStart=<venv>/bin/python app.py`.
 5. Otra unidad para el Studio, con el mismo venv y `WorkingDirectory=<xiaozhi-server>`: `Environment=PYTHONPATH=<clawdin>/server STUDIO_DATA_DIR=<xiaozhi-server>/data/studio STUDIO_HOST=127.0.0.1`, un `EnvironmentFile=` con sólo `STUDIO_TOKEN` y `CLAWDIN_DOMAIN`, y `ExecStart=<venv>/bin/python -m clawdin.studio_api`. Para Hablar, sumale al `Environment=` `STUDIO_VOICE_WS_URL=ws://127.0.0.1:8000/xiaozhi/v1/ STUDIO_VOICE_OTA_URL=http://127.0.0.1:8003/xiaozhi/ota/` (sin Docker no hay un `xiaozhi` que resuelva). Sirve la página desde `<clawdin>/studio` y las muestras desde `<clawdin>/design/voz/muestras_preset`.
 6. Caddy o nginx delante, como arriba.
@@ -223,4 +226,4 @@ Nada de esta carpeta se ejecutó: en la máquina de desarrollo no hay Docker, Ca
 - En GitHub Actions (`tests.yml`, job "Configuración del deploy"): `docker compose config` y `caddy validate` con la imagen `caddy:2`. Todavía no corrió nunca.
 - Hablar: el puente del Studio contra los `AuthManager` y `_handle_auth` reales de xiaozhi y un xiaozhi falso (`server/tests/test_studio_voice.py`), nunca contra un xiaozhi andando ni detrás de Caddy o nginx ([docs/hablar.md](../docs/hablar.md#probar-con-la-placa)).
 
-A verificar en el VPS: que exista la etiqueta `ghcr.io/xinnan-tech/xiaozhi-esp32-server:server_0.9.7` (el workflow de upstream la publica así para cada tag `v*`); que `pip` resuelva `anthropic==1.11.0` y `pedalboard==0.9.24` con las versiones fijadas de upstream (numpy 1.26.4 en Python 3.10); que la API del Studio arranque con Python 3.10 y aiohttp 3.13 de la imagen (el `Dockerfile` la importa al construirse; el job "API del Studio con Python 3.10 y aiohttp 3.13" de `tests.yml` tiene que pasar antes de desplegar Hablar, que localmente sólo se probó con aiohttp 3.14); que los volúmenes anidados (`data/studio` y `data/bin` dentro de `data/`) se monten bien; que el Studio ande con el disco de sólo lectura y sin capacidades; el certificado; el filtro por `Device-Id`; la latencia de Edge TTS y de Groq desde el VPS; y el consumo de RAM.
+A verificar en el VPS: que exista la etiqueta `ghcr.io/xinnan-tech/xiaozhi-esp32-server:server_0.9.7` (el workflow de upstream la publica así para cada tag `v*`); que `pip` resuelva `anthropic==1.11.0` y `pedalboard==0.9.24` con las versiones fijadas de upstream (numpy 1.26.4 en Python 3.10); que la API del Studio arranque con Python 3.10 y aiohttp 3.13 de la imagen (el `Dockerfile` la importa al construirse; el job "API del Studio con Python 3.10 y aiohttp 3.13" de `tests.yml` tiene que pasar antes de desplegar Hablar, que localmente sólo se probó con aiohttp 3.14); que los volúmenes anidados (`data/studio`, `data/bin` y `data/device` dentro de `data/`) se monten bien y que el Studio pueda leer `data/device/status.json` que escribe xiaozhi; que el Studio ande con el disco de sólo lectura y sin capacidades; el certificado; el filtro por `Device-Id`; la latencia de Edge TTS y de Groq desde el VPS; y el consumo de RAM.

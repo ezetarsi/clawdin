@@ -382,6 +382,11 @@ bool ClawdinFaceDisplay::drama_mode() {
     return director_.mode() == Mode::Drama;
 }
 
+void ClawdinFaceDisplay::SetNightHours(int start_hour, int end_hour) {
+    DisplayLockGuard lock(this);
+    director_.SetNightHours(start_hour, end_hour);
+}
+
 bool ClawdinFaceDisplay::SoundsAllowed() {
     DisplayLockGuard lock(this);
     return director_.SoundsAllowed();

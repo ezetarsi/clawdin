@@ -63,6 +63,7 @@ El texto completo de la identidad está en `persona.CLAWDIN_IDENTITY`.
 | `drop_fewshot` | `true` | Saca los ejemplos few-shot en chino que inyecta el server. |
 | `strip_inner_emojis` | `true` | Deja sólo el emoji del principio (Edge TTS leería los demás en voz alta). |
 | `error_messages` | ver `persona.FALLBACK_MESSAGES` | Cambia las frases de emergencia (`auth`, `busy`, `network`, `invalid`, `generic`, `refusal`, `truncated`, `cut`). |
+| `studio_personality` | `true` | Lee en cada respuesta la personalidad elegida en el Studio (`personality` de `settings.json`). |
 
 ## Cómo se comporta
 
@@ -71,6 +72,7 @@ El texto completo de la identidad está en `persona.CLAWDIN_IDENTITY`.
 - Si la API falla, Clawdin dice una frase corta en castellano en vez de quedarse mudo. Si ya había empezado a hablar, agrega "Perdón, se me cortó la idea."
 - `response_no_stream` (memoria, intención) no usa la persona y propaga los errores, porque esos llamadores esperan JSON y tienen su propio manejo.
 - La hora, la fecha y la memoria van al final del system prompt, después de `<contexto>`, para no romper el cache del prefijo.
+- La personalidad del Studio (más tierno, más gracioso o más serio, y cuánto habla) va en un bloque `<ajustes_de_tu_humano>` justo antes de `<contexto>`: es parte del prefijo que se cachea y cambia muy de vez en cuando. "Como siempre" y "normal" no agregan nada. Con "habla mucho", `max_tokens` sube a 320 (si la config no pide más). La memoria y la detección de intención (`response_no_stream`) no la llevan.
 - La plantilla no nombra `local_address` ni `weather_info`. Si lo hiciera, el `PromptManager` del server geolocalizaría la IP con `whois.pconline.com.cn` y le pediría el clima a QWeather en chino. El clima lo contestan los intents deterministas con Open-Meteo, sin gastar tokens.
 
 ## Tests

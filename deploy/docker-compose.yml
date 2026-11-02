@@ -15,12 +15,16 @@
 # Y uno que no es de Clawdin pero usa el mismo VPS y el mismo caddy:
 # - inmo: el sitio estático de la inmobiliaria (INMO_DOMAIN), servido desde INMO_SITE_DIR.
 #
-# Lo que comparten xiaozhi y el Studio va en dos volúmenes propios, montados en
+# Lo que comparten xiaozhi y el Studio va en tres volúmenes propios, montados en
 # la misma ruta en los dos contenedores:
-# - studio-data -> data/studio: ajustes (settings.json, la voz elegida), firmware
-#   subido y muestras de voz. El Studio escribe; el TTS de xiaozhi sólo lee la voz.
+# - studio-data -> data/studio: ajustes (settings.json: la voz, la personalidad y
+#   los cambios pendientes para el aparato), firmware subido y muestras de voz.
+#   El Studio escribe; xiaozhi sólo lee (el TTS la voz, el LLM la personalidad y
+#   clawdin.device_sync lo que hay que aplicar cuando Clawdin se conecta).
 # - ota-bin -> data/bin: la versión que se ofrece por OTA
 #   (clawdin-amoled-1.75_<versión>.bin). El Studio escribe; el OTA de xiaozhi la sirve.
+# - device-state -> data/device: status.json, lo que contó Clawdin la última vez
+#   que se conectó (versión, batería, redes...). xiaozhi escribe; el Studio lee.
 # El Studio no ve el resto de data/ (ahí está data/.config.yaml, con CLAWDIN_AUTH_KEY).
 #
 # Para probar en la red local sin dominio ni TLS, ver docker-compose.lan.yml.
@@ -61,6 +65,8 @@ services:
       - studio-data:/opt/xiaozhi-esp32-server/data/studio:ro
       # Los binarios del OTA (data/bin): los publica el Studio.
       - ota-bin:/opt/xiaozhi-esp32-server/data/bin:ro
+      # Lo que contó Clawdin al conectarse (data/device/status.json): lo muestra el Studio.
+      - device-state:/opt/xiaozhi-esp32-server/data/device
       # Logs del server (tmp/server.log).
       - xiaozhi-tmp:/opt/xiaozhi-esp32-server/tmp
       # Para usar tu propia plantilla en vez de server/config.example.yaml:
@@ -108,6 +114,7 @@ services:
     volumes:
       - studio-data:/opt/xiaozhi-esp32-server/data/studio
       - ota-bin:/opt/xiaozhi-esp32-server/data/bin
+      - device-state:/opt/xiaozhi-esp32-server/data/device:ro
     # Está en Internet: sin privilegios de más y con el disco de la imagen de sólo lectura.
     read_only: true
     tmpfs:
@@ -180,5 +187,6 @@ volumes:
   xiaozhi-tmp:
   studio-data:
   ota-bin:
+  device-state:
   caddy-data:
   caddy-config:

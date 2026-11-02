@@ -2,8 +2,12 @@
 //
 // Contrato (lo implementa el servidor):
 //   GET  /api/health                      sin token
-//   GET  /api/settings                    -> {voice_preset, ...}
-//   PUT  /api/settings  {voice_preset, ...}
+//   GET  /api/settings                    -> {voice_preset, personality, device_name, ...}
+//   PUT  /api/settings  {voice_preset, personality: {tone, talk}, device_name}
+//   GET  /api/device                      -> estado del aparato (ver normalizeDevice)
+//   PUT  /api/device    {volume, brightness, drama_mode, night: {enabled, start, end}}
+//   POST /api/device/reboot {cancel?}
+//   POST /api/device/wifi   {op: 'add', ssid, password} | {op: 'remove', ssid} | {op: 'cancel', id}
 //   GET  /api/voices                      -> [{id, label, description, sample_url}]
 //   GET  /api/firmware/versions           -> [{version, date, changelog, size, sha256,
 //                                              manifest_url, ota_url, is_ota_target,
@@ -118,6 +122,73 @@ export function normalizeVersion(item) {
     variant: text(item?.build?.variant),
     // A dónde le pregunta este firmware por actualizaciones (CONFIG_OTA_URL).
     ota_check_url: text(item?.ota_check_url),
+  };
+}
+
+const DEVICE_SETTINGS = ['volume', 'brightness', 'drama_mode', 'night'];
+
+function percentOrNull(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : null;
+}
+
+function nightOrNull(value) {
+  if (!value || typeof value !== 'object') return null;
+  const hour = (h) => (Number.isInteger(h) && h >= 0 && h <= 23 ? h : null);
+  const start = hour(value.start);
+  const end = hour(value.end);
+  if (start === null || end === null) return null;
+  return { enabled: value.enabled !== false && start !== end, start, end };
+}
+
+function deviceValue(key, value) {
+  if (key === 'volume' || key === 'brightness') return percentOrNull(value);
+  if (key === 'drama_mode') return typeof value === 'boolean' ? value : null;
+  return nightOrNull(value);
+}
+
+/**
+ * El estado del aparato tal como lo contó la última vez que se conectó, más lo
+ * que se pidió desde el Studio y todavía no se aplicó (`pending`).
+ */
+export function normalizeDevice(data) {
+  const d = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  const text = (value) => (typeof value === 'string' && value.trim() ? value : null);
+  const settings = {};
+  const reported = {};
+  for (const key of DEVICE_SETTINGS) {
+    settings[key] = deviceValue(key, d.settings?.[key]);
+    reported[key] = deviceValue(key, d.reported?.[key]);
+  }
+  const wifi = d.wifi && typeof d.wifi === 'object' ? d.wifi : {};
+  const errors = d.errors && typeof d.errors === 'object' ? d.errors : {};
+  const battery = d.battery && typeof d.battery === 'object' ? d.battery : null;
+  const offset = typeof d.timezone_offset === 'number' && Number.isFinite(d.timezone_offset) ? d.timezone_offset : null;
+  return {
+    last_seen: text(d.last_seen),
+    device_id: text(d.device_id),
+    firmware_version: text(d.firmware_version),
+    battery: battery && percentOrNull(battery.level) !== null ? { level: percentOrNull(battery.level), charging: battery.charging === true } : null,
+    timezone_offset: offset,
+    settings,
+    reported,
+    pending: Array.isArray(d.pending) ? d.pending.filter((k) => typeof k === 'string') : [],
+    errors: Object.fromEntries(Object.entries(errors).filter(([, v]) => typeof v === 'string')),
+    missing_tools: Array.isArray(d.missing_tools) ? d.missing_tools.filter((t) => typeof t === 'string') : [],
+    wifi: {
+      current: text(wifi.current),
+      signal: text(wifi.signal),
+      saved: Array.isArray(wifi.saved) ? wifi.saved.filter((s) => typeof s === 'string') : null,
+      pending: Array.isArray(wifi.pending)
+        ? wifi.pending
+          .filter((op) => op && Number.isInteger(op.id) && (op.op === 'add' || op.op === 'remove') && typeof op.ssid === 'string')
+          .map((op) => ({ id: op.id, op: op.op, ssid: op.ssid }))
+        : [],
+    },
+    limits: {
+      ssid_bytes: Number.isInteger(d.limits?.ssid_bytes) ? d.limits.ssid_bytes : 32,
+      password_min: Number.isInteger(d.limits?.password_min) ? d.limits.password_min : 8,
+      password_max: Number.isInteger(d.limits?.password_max) ? d.limits.password_max : 64,
+    },
   };
 }
 
@@ -238,6 +309,24 @@ export function createApi({
     },
 
     saveSettings: (settings, { signal } = {}) => request('PUT', '/settings', { json: settings, signal }),
+
+    async getDevice({ signal } = {}) {
+      return normalizeDevice(await request('GET', '/device', { signal }));
+    },
+
+    /** Guarda ajustes del aparato: se aplican la próxima vez que Clawdin se conecta. */
+    async saveDevice(changes, { signal } = {}) {
+      return normalizeDevice(await request('PUT', '/device', { json: changes, signal }));
+    },
+
+    async rebootDevice({ cancel = false, signal } = {}) {
+      return normalizeDevice(await request('POST', '/device/reboot', { json: cancel ? { cancel: true } : {}, signal }));
+    },
+
+    /** {op: 'add', ssid, password} | {op: 'remove', ssid} | {op: 'cancel', id}. */
+    async changeWifi(change, { signal } = {}) {
+      return normalizeDevice(await request('POST', '/device/wifi', { json: change, signal }));
+    },
 
     async listVoices({ signal } = {}) {
       const data = await request('GET', '/voices', { signal });

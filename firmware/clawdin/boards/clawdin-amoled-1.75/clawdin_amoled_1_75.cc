@@ -25,7 +25,9 @@
 #include "axp2101.h"
 #include "i2c_device.h"
 #include "settings.h"
+#include <ssid_manager.h>  // Studio: saved WiFi networks (esp-wifi-connect)
 
+#include <esp_app_desc.h>
 #include <esp_log.h>
 #include <esp_timer.h>
 #include <esp_lcd_panel_vendor.h>
@@ -414,6 +416,89 @@ private:
             [this](const PropertyList& properties) -> ReturnValue {
                 return display_->StartGame(properties["name"].value<std::string>().c_str());
             });
+
+        // ---- Clawdin Studio settings (server/clawdin/device_sync) -------------
+        // The Studio cannot reach Clawdin live: xiaozhi-server calls these when the
+        // device connects. User-only, so the LLM never sees them. The night hours
+        // live in NVS and apply at boot.
+        {
+            Settings settings("clawdin", false);
+            clawdin::DirectorConfig defaults;
+            display_->SetNightHours(settings.GetInt("night_start", defaults.night_start_hour),
+                                    settings.GetInt("night_end", defaults.night_end_hour));
+        }
+
+        mcp_server.AddUserOnlyTool("self.clawdin.get_settings",
+            "Clawdin's settings for the Studio: firmware version, office/drama mode, night hours "
+            "and the saved WiFi networks (names only).",
+            PropertyList(), [this](const PropertyList& properties) -> ReturnValue {
+                clawdin::DirectorConfig defaults;
+                Settings settings("clawdin", false);
+                cJSON* root = cJSON_CreateObject();
+                cJSON_AddStringToObject(root, "version", esp_app_get_description()->version);
+                cJSON_AddBoolToObject(root, "drama_mode", display_->drama_mode());
+                cJSON* night = cJSON_CreateObject();
+                cJSON_AddNumberToObject(night, "start_hour", settings.GetInt("night_start", defaults.night_start_hour));
+                cJSON_AddNumberToObject(night, "end_hour", settings.GetInt("night_end", defaults.night_end_hour));
+                cJSON_AddItemToObject(root, "night", night);
+                cJSON* saved = cJSON_CreateArray();
+                for (const auto& item : SsidManager::GetInstance().GetSsidList()) {
+                    cJSON_AddItemToArray(saved, cJSON_CreateString(item.ssid.c_str()));
+                }
+                cJSON_AddItemToObject(root, "wifi_saved", saved);
+                return root;
+            });
+
+        mcp_server.AddUserOnlyTool("self.clawdin.set_night_hours",
+            "Set the night hours (local time): dim screen, early nap, no celebrations. "
+            "start_hour == end_hour turns the night off.",
+            PropertyList({Property("start_hour", kPropertyTypeInteger, 0, 23),
+                          Property("end_hour", kPropertyTypeInteger, 0, 23)}),
+            [this](const PropertyList& properties) -> ReturnValue {
+                const int start = properties["start_hour"].value<int>();
+                const int end = properties["end_hour"].value<int>();
+                {
+                    Settings settings("clawdin", true);
+                    settings.SetInt("night_start", start);
+                    settings.SetInt("night_end", end);
+                }
+                display_->SetNightHours(start, end);
+                return true;
+            });
+
+        mcp_server.AddUserOnlyTool("self.clawdin.wifi_add",
+            "Save a WiFi network (or update its password). Used on the next connection attempt.",
+            PropertyList({Property("ssid", kPropertyTypeString),
+                          Property("password", kPropertyTypeString, std::string(""))}),
+            [](const PropertyList& properties) -> ToolResult {
+                const auto ssid = properties["ssid"].value<std::string>();
+                const auto password = properties["password"].value<std::string>();
+                if (ssid.empty() || ssid.size() > 32) {
+                    return std::unexpected(std::string("the network name must have 1 to 32 bytes"));
+                }
+                if (!password.empty() && (password.size() < 8 || password.size() > 64)) {
+                    return std::unexpected(std::string("the password must have 8 to 64 characters"));
+                }
+                SsidManager::GetInstance().AddSsid(ssid, password);
+                return true;
+            });
+
+        mcp_server.AddUserOnlyTool("self.clawdin.wifi_remove",
+            "Forget a saved WiFi network. The current connection stays up until a reboot.",
+            PropertyList({Property("ssid", kPropertyTypeString)}),
+            [](const PropertyList& properties) -> ToolResult {
+                const auto ssid = properties["ssid"].value<std::string>();
+                auto& ssid_manager = SsidManager::GetInstance();
+                const auto& list = ssid_manager.GetSsidList();
+                for (size_t i = 0; i < list.size(); ++i) {
+                    if (list[i].ssid == ssid) {
+                        ssid_manager.RemoveSsid(static_cast<int>(i));
+                        return true;
+                    }
+                }
+                return std::unexpected(std::string("that network is not saved"));
+            });
+        // ---- end of Clawdin Studio settings ------------------------------------
     }
 
     // More MultiNet phrases (game/voice_commands.h), spelled for the English model

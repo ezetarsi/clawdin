@@ -19,6 +19,7 @@ import { basename, join } from 'node:path';
 import { ApiError, createApi } from '../../studio/js/api.js';
 import { classifyBuildFiles, validateBuild } from '../../studio/js/build-files.js';
 import { downloadBytes, fetchManifest, pickBuild } from '../../studio/js/flasher.js';
+import { createDeviceController } from '../../studio/js/sections/device-common.js';
 import { loadHomeStatus } from '../../studio/js/sections/home.js';
 import { createUpdatesController } from '../../studio/js/sections/updates.js';
 import { createVoiceController, DEFAULT_VOICE } from '../../studio/js/sections/voice.js';
@@ -151,5 +152,29 @@ const app = await downloadBytes(absolute(published.ota_url));
 assert.ok(sameBytes(app, slots.app.bytes), 'la app publicada es la que se subió');
 report.manifest = manifest;
 report.version = version;
+
+// ---------------------------------------------------------------- Personalidad, Dispositivo y Redes WiFi
+const settingsPage = createDeviceController(api, { withSettings: true });
+await settingsPage.load();
+assert.equal(settingsPage.state.status, 'ready', String(settingsPage.state.error));
+assert.equal(settingsPage.state.device.last_seen, null, 'Clawdin todavía no se conectó');
+assert.deepEqual(settingsPage.state.settings.personality, { tone: 'normal', talk: 'normal' });
+await settingsPage.saveSettings('personality', { personality: { tone: 'gracioso', talk: 'poco' } });
+assert.equal(settingsPage.state.settings.voice_preset, report.chosen_voice, 'guardar la personalidad no toca la voz');
+await settingsPage.save('mode', () => api.saveDevice({ drama_mode: true, night: { enabled: true, start: 22, end: 7 } }));
+await settingsPage.save('levels', () => api.saveDevice({ volume: 35 }));
+await settingsPage.save('reboot', () => api.rebootDevice());
+const wifiPassword = 'secreto-del-contrato-1';
+await settingsPage.save('add', () => api.changeWifi({ op: 'add', ssid: 'Casa', password: wifiPassword }));
+const device = await api.getDevice();
+assert.deepEqual(device.pending, ['volume', 'drama_mode', 'night', 'reboot']);
+assert.deepEqual(device.wifi.pending.map((op) => [op.op, op.ssid]), [['add', 'Casa']]);
+assert.ok(!JSON.stringify(device).includes(wifiPassword), 'la contraseña nunca vuelve a la página');
+await assert.rejects(
+  api.changeWifi({ op: 'add', ssid: 'Casa', password: 'corta' }),
+  (err) => err instanceof ApiError && err.status === 400,
+);
+report.device = device;
+report.wifi_password = wifiPassword;
 
 console.log(JSON.stringify(report));

@@ -116,6 +116,23 @@ def test_the_volumes_connect_the_studio_with_the_tts_and_the_ota(tmp_path):
         assert name in COMPOSE["volumes"]
 
 
+def test_the_device_status_goes_from_xiaozhi_to_the_studio(tmp_path):
+    from clawdin.device_sync.state import status_path
+
+    studio, xiaozhi = mounts("studio"), mounts("xiaozhi")
+    data_dir = PurePosixPath(SERVICES["studio"]["environment"]["STUDIO_DATA_DIR"])
+    # xiaozhi lo escribe en data/device/status.json relativo a su carpeta de trabajo...
+    written = WORKDIR / status_path({}).as_posix()
+    assert xiaozhi[written.parent] == ("device-state", [])
+    # ...y el Studio lo busca al lado de su carpeta de datos, de sólo lectura.
+    config = StudioConfig(token=T.TOKEN, data_dir=tmp_path / "data" / "studio")
+    assert config.device_status_file == config.data_dir.parent / "device" / "status.json"
+    assert studio[data_dir.parent / "device"] == ("device-state", ["ro"])
+    assert "device-state" in COMPOSE["volumes"]
+    for service in ("xiaozhi", "studio"):
+        assert "CLAWDIN_DEVICE_STATUS_FILE" not in (SERVICES[service].get("environment") or {})
+
+
 def test_the_ota_handler_reads_the_bin_folder_the_studio_writes():
     handler = XIAOZHI_DIR / "core" / "api" / "ota_handler.py"
     if not handler.is_file():

@@ -228,6 +228,11 @@ public:
     // ---- Configuration / persistence --------------------------------------
     void SetMode(Mode mode, uint32_t now);
     Mode mode() const { return mode_; }
+    // Night hours, local time (0-23; start == end: no night). A Studio setting:
+    // the board keeps it in NVS and applies it at boot.
+    void SetNightHours(int start_hour, int end_hour);
+    int night_start_hour() const { return cfg_.night_start_hour; }
+    int night_end_hour() const { return cfg_.night_end_hour; }
     void SetUserBrightness(int percent);
     // Something else is drawn where the prompt's banner goes (the display:
     // the BLE pairing passkey). While covered the prompt is not visible, so

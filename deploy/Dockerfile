@@ -55,7 +55,8 @@ COPY studio/face /opt/clawdin/studio/face
 COPY studio/vendor /opt/clawdin/studio/vendor
 COPY design/voz/muestras_preset /opt/clawdin/design/voz/muestras_preset
 
-# Puentes de LLM/TTS/ASR en core/providers y parche de intents en core/handle/intentHandler.py.
+# Puentes de LLM/TTS/ASR/memoria en core/providers, parche de intents en core/handle/intentHandler.py
+# y el de los ajustes del Studio al aparato (clawdin.device_sync) en core/handle/helloHandle.py.
 # Después, que la API del Studio cargue con las versiones de la imagen (aiohttp, edge-tts).
 RUN python -m clawdin.deploy.install_into_server /opt/xiaozhi-esp32-server \
  && python -m clawdin.deploy.install_into_server /opt/xiaozhi-esp32-server --check \

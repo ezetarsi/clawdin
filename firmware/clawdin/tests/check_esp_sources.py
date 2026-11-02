@@ -393,6 +393,39 @@ char* cJSON_PrintUnformatted(const cJSON* item);
 void cJSON_Delete(cJSON* item);
 void cJSON_free(void* object);
 """,
+    "esp_app_desc.h": """#pragma once
+#include <stdint.h>
+typedef struct {
+    uint32_t magic_word;
+    uint32_t secure_version;
+    uint32_t reserv1[2];
+    char version[32];
+    char project_name[32];
+    char time[16];
+    char date[16];
+    char idf_ver[32];
+    uint8_t app_elf_sha256[32];
+} esp_app_desc_t;
+const esp_app_desc_t* esp_app_get_description(void);
+""",
+    # esp-wifi-connect (78/esp-wifi-connect 3.x): las redes guardadas en NVS.
+    "ssid_manager.h": """#pragma once
+#include <string>
+#include <vector>
+struct SsidItem {
+    std::string ssid;
+    std::string password;
+};
+class SsidManager {
+public:
+    static SsidManager& GetInstance();
+    void AddSsid(const std::string& ssid, const std::string& password);
+    void RemoveSsid(int index);
+    void SetDefaultSsid(int index);
+    void Clear();
+    const std::vector<SsidItem>& GetSsidList();
+};
+""",
     "mbedtls/base64.h": """#pragma once
 #include <stddef.h>
 int mbedtls_base64_encode(unsigned char* dst, size_t dlen, size_t* olen, const unsigned char* src,

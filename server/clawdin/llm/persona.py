@@ -64,6 +64,19 @@ ALLOWED_EMOJIS: dict[str, tuple[str, str]] = {
 LAUGH_EMOJI = "😆"
 DEFAULT_EMOJI = "🙂"
 
+# Personalidad elegida en el Studio (settings.json, "personality"): una línea por
+# opción; "normal" no agrega nada y deja la persona tal cual.
+TONE_LINES: dict[str, str] = {
+    "tierno": "Estás más tierno que de costumbre: hablale con dulzura, con palabras cariñosas y mucha paciencia.",
+    "gracioso": "Estás más gracioso que de costumbre: tirá alguna ocurrencia o un chiste cortito cuando venga al caso, sin pasarte.",
+    "serio": "Estás en modo serio: directo y concreto, sin chistes ni cargadas, aunque igual de cálido.",
+}
+TALK_LINES: dict[str, str] = {
+    "poco": "Hablá poquito: una oración corta, dos como mucho.",
+    "mucho": "Podés explayarte un poco más: hasta cuatro o cinco oraciones si el tema lo pide.",
+}
+STUDIO_STYLE_TAG = "ajustes_de_tu_humano"
+
 # Respuestas habladas cuando falla la API. Empiezan con un emoji para que la carita reaccione.
 FALLBACK_MESSAGES: dict[str, str] = {
     "auth": "😳 Uy, no me puedo conectar con mi cerebrito. Revisá la clave de la API, porfa.",
@@ -194,6 +207,31 @@ def render_system_prompt(
             flags=re.DOTALL,
         )
     return text
+
+
+def studio_style_block(personality: Mapping[str, str] | None) -> str:
+    """El bloque con la personalidad del Studio, o "" si es la de siempre."""
+    personality = personality or {}
+    lines = [TONE_LINES[t] for t in (personality.get("tone"),) if t in TONE_LINES]
+    lines += [TALK_LINES[t] for t in (personality.get("talk"),) if t in TALK_LINES]
+    if not lines:
+        return ""
+    body = "\n".join(f"- {line}" for line in lines)
+    return (
+        f"<{STUDIO_STYLE_TAG}>\nTu humano ajustó cómo querés ser estos días. Esto le gana a lo de arriba "
+        f"(sin dejar de ser vos ni de hablar en rioplatense):\n{body}\n</{STUDIO_STYLE_TAG}>\n\n"
+    )
+
+
+def apply_studio_style(system_text: str, personality: Mapping[str, str] | None) -> str:
+    """Agrega la personalidad del Studio antes del contexto (queda en la parte que se cachea)."""
+    block = studio_style_block(personality)
+    if not block or f"<{STUDIO_STYLE_TAG}>" in system_text:
+        return system_text
+    index = system_text.find(CONTEXT_MARKER)
+    if index < 0:
+        return f"{system_text.rstrip()}\n\n{block.rstrip()}"
+    return system_text[:index] + block + system_text[index:]
 
 
 def split_for_cache(system_text: str, markers: str | tuple[str, ...] = (CONTEXT_MARKER, "<context>")) -> tuple[str, str]:
