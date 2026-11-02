@@ -63,6 +63,9 @@ SOURCES += [
     os.path.join(CLAWDIN, "game", "snake_game.cc"),
     os.path.join(CLAWDIN, "game", "voice_commands.cc"),
     os.path.join(HERE, "test_snake.cc"),
+    # El long-poll del Studio (sync/): el plan, el informe, la URL y el back-off.
+    os.path.join(CLAWDIN, "sync", "studio_sync_protocol.cc"),
+    os.path.join(HERE, "test_studio_sync.cc"),
 ]
 
 INCLUDES = [
@@ -72,6 +75,7 @@ INCLUDES = [
     HERE,
     os.path.join(CLAWDIN, "relay"),
     os.path.join(CLAWDIN, "game"),
+    os.path.join(CLAWDIN, "sync"),
     GENERATED,
 ]
 

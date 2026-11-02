@@ -5,14 +5,17 @@ import { attr, html, on, patch } from '../dom.js';
 import { formatDate } from '../format.js';
 import { badge, confirmDialog, errorBox, errorText, loadingBox, pageHeader } from '../ui.js';
 import {
-  APPLIES_LATER,
   createDeviceController,
   formatUtcOffset,
   pendingBadge,
+  pendingText,
+  refreshRegion,
   renderConnection,
   renderDeviceError,
   renderOldFirmware,
+  savedMessage,
   timeAgo,
+  watchDevice,
 } from './device-common.js';
 
 export const DEFAULT_NAME = 'Clawdin';
@@ -110,9 +113,11 @@ export function renderNameCard(state) {
 export function renderRebootCard(state) {
   const pending = state.device.pending.includes('reboot');
   return html`<section class="card" aria-labelledby="reiniciar-titulo">
-    <h2 id="reiniciar-titulo">Reiniciar ${pending ? badge(APPLIES_LATER, 'accent') : ''}</h2>
+    <h2 id="reiniciar-titulo">Reiniciar ${pending ? badge(pendingText(state.device), 'accent') : ''}</h2>
     ${pending
-      ? html`<p>Clawdin se va a reiniciar la próxima vez que se conecte, después de aplicar los otros cambios.</p>
+      ? html`<p>${state.device.online
+        ? 'Clawdin se reinicia en unos segundos, después de aplicar los otros cambios.'
+        : 'Clawdin se va a reiniciar la próxima vez que se conecte, después de aplicar los otros cambios.'}</p>
         <div class="actions"><button type="button" class="btn" data-action="cancel-reboot" data-key="cancel-reboot"${attr('disabled', Boolean(state.saving))}>No reiniciar</button></div>`
       : html`<p>Sirve si quedó trabado o para que tome una red WiFi nueva. Tarda unos segundos y vuelve solo.</p>
         <div class="actions"><button type="button" class="btn" data-action="reboot" data-key="reboot"${attr('disabled', Boolean(state.saving))}>Reiniciar a Clawdin</button></div>`}
@@ -149,6 +154,15 @@ export function mount(root, ctx) {
     patch(body.querySelector('[data-region="status"]'), renderStatusCard(state));
     for (const name of names) patch(body.querySelector(`[data-region="${name}"]`), CARDS[name](state));
   };
+  const watcher = watchDevice(controller, {
+    signal: ctx.signal,
+    onChange: () => {
+      if (!alive()) return;
+      refreshRegion(body.querySelector('[data-region="connection-box"]'), html`${renderConnection(state.device)}${renderOldFirmware(state.device)}`);
+      refreshRegion(body.querySelector('[data-region="status"]'), renderStatusCard(state));
+      for (const name of ['levels', 'reboot']) refreshRegion(body.querySelector(`[data-region="${name}"]`), CARDS[name](state));
+    },
+  });
 
   const offInput = on(root, 'input', 'input[type="range"]', (event, input) => {
     const out = root.querySelector(`[data-output="${input.name}"]`);
@@ -168,7 +182,8 @@ export function mount(root, ctx) {
         if (!Object.keys(changes).length) ctx.toast('No cambiaste nada.', { kind: 'info' });
         else {
           await controller.save('save-levels', () => ctx.api.saveDevice(changes));
-          ctx.toast('Guardado. Se aplica la próxima vez que Clawdin se conecte.', { kind: 'ok' });
+          ctx.toast(savedMessage(state.device), { kind: 'ok' });
+          watcher.kick();
         }
       } else {
         await controller.saveSettings('save-name', { device_name: String(data.get('device_name') ?? '').trim() });
@@ -193,14 +208,18 @@ export function mount(root, ctx) {
     if (!cancel) {
       const ok = await confirmDialog(doc, {
         title: '¿Reiniciar a Clawdin?',
-        body: html`<p>Se reinicia la próxima vez que se conecte (cuando lo despertás). Si en ese momento le estás hablando, se corta la charla.</p>`,
+        body: state.device.online
+          ? html`<p>Clawdin está en línea: se reinicia en unos segundos y vuelve solo.</p>`
+          : html`<p>Se reinicia la próxima vez que se conecte (cuando lo despertás). Si en ese momento le estás hablando, se corta la charla.</p>`,
         confirmLabel: 'Reiniciar',
       });
       if (!ok) return;
     }
     try {
       await controller.save(action, () => ctx.api.rebootDevice({ cancel }));
-      ctx.toast(cancel ? 'Listo, no se reinicia.' : 'Anotado: se reinicia la próxima vez que se conecte.', { kind: 'ok' });
+      const later = state.device.online ? 'se reinicia en unos segundos.' : 'se reinicia la próxima vez que se conecte.';
+      ctx.toast(cancel ? 'Listo, no se reinicia.' : `Anotado: ${later}`, { kind: 'ok' });
+      watcher.kick();
     } catch (err) {
       ctx.toast(`No pude guardarlo. ${errorText(err)}`, { kind: 'error' });
     }
@@ -208,7 +227,10 @@ export function mount(root, ctx) {
   });
 
   renderAll();
-  controller.load().then(renderAll);
+  controller.load().then(() => {
+    renderAll();
+    watcher.schedule();
+  });
   return () => {
     offInput();
     offSubmit();

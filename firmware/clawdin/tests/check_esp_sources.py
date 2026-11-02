@@ -127,6 +127,9 @@ SemaphoreHandle_t xSemaphoreCreateRecursiveMutex(void);
 BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t sem, TickType_t ticks);
 BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t sem);
 void vSemaphoreDelete(SemaphoreHandle_t sem);
+SemaphoreHandle_t xSemaphoreCreateBinary(void);
+BaseType_t xSemaphoreTake(SemaphoreHandle_t sem, TickType_t ticks);
+BaseType_t xSemaphoreGive(SemaphoreHandle_t sem);
 """,
     "freertos/event_groups.h": """#pragma once
 typedef struct EventGroupDef_t* EventGroupHandle_t;
@@ -141,6 +144,7 @@ BaseType_t xQueueReceive(QueueHandle_t queue, void* item, TickType_t ticks);
     # La config de ESP-IDF: con Bluetooth y NimBLE, como el config.json de las
     # placas. -DCLAWDIN_STUB_WITHOUT_BT prueba el firmware sin BLE.
     "sdkconfig.h": """#pragma once
+#define CONFIG_OTA_URL "https://clawdin.example.com/xiaozhi/ota/"
 #ifndef CLAWDIN_STUB_WITHOUT_BT
 #define CONFIG_BT_ENABLED 1
 #define CONFIG_BT_NIMBLE_ENABLED 1
@@ -407,6 +411,48 @@ typedef struct {
     uint8_t app_elf_sha256[32];
 } esp_app_desc_t;
 const esp_app_desc_t* esp_app_get_description(void);
+""",
+    # esp_http_client de ESP-IDF 5.x (el long-poll del Studio, sync/studio_sync_esp.cc).
+    "esp_http_client.h": """#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include "esp_err.h"
+typedef struct esp_http_client* esp_http_client_handle_t;
+typedef enum { HTTP_METHOD_GET = 0, HTTP_METHOD_POST } esp_http_client_method_t;
+typedef enum {
+    HTTP_EVENT_ERROR = 0, HTTP_EVENT_ON_CONNECTED, HTTP_EVENT_HEADERS_SENT, HTTP_EVENT_ON_HEADER,
+    HTTP_EVENT_ON_DATA, HTTP_EVENT_ON_FINISH, HTTP_EVENT_DISCONNECTED, HTTP_EVENT_REDIRECT
+} esp_http_client_event_id_t;
+typedef struct esp_http_client_event {
+    esp_http_client_event_id_t event_id;
+    esp_http_client_handle_t client;
+    void* data;
+    int data_len;
+    void* user_data;
+    char* header_key;
+    char* header_value;
+} esp_http_client_event_t;
+typedef esp_err_t (*http_event_handle_cb)(esp_http_client_event_t* evt);
+typedef struct {
+    const char* url;
+    int timeout_ms;
+    bool disable_auto_redirect;
+    http_event_handle_cb event_handler;
+    int buffer_size;
+    int buffer_size_tx;
+    void* user_data;
+    bool keep_alive_enable;
+    esp_err_t (*crt_bundle_attach)(void* conf);
+} esp_http_client_config_t;
+esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t* config);
+esp_err_t esp_http_client_perform(esp_http_client_handle_t client);
+esp_err_t esp_http_client_set_url(esp_http_client_handle_t client, const char* url);
+esp_err_t esp_http_client_set_method(esp_http_client_handle_t client, esp_http_client_method_t method);
+esp_err_t esp_http_client_set_header(esp_http_client_handle_t client, const char* key, const char* value);
+esp_err_t esp_http_client_set_post_field(esp_http_client_handle_t client, const char* data, int len);
+esp_err_t esp_http_client_set_timeout_ms(esp_http_client_handle_t client, int timeout_ms);
+int esp_http_client_get_status_code(esp_http_client_handle_t client);
+esp_err_t esp_http_client_cleanup(esp_http_client_handle_t client);
 """,
     # esp-wifi-connect (78/esp-wifi-connect 3.x): las redes guardadas en NVS.
     "ssid_manager.h": """#pragma once
@@ -753,6 +799,7 @@ public:
     void Schedule(std::function<void()>&& callback);
     void ToggleChatState();
     void PlaySound(const std::string_view& sound);
+    void Reboot();
 };
 """,
     # main/assets/lang_config.h lo genera scripts/gen_lang.py al compilar; los
@@ -816,7 +863,11 @@ public:
     virtual AudioCodec* GetAudioCodec() = 0;
     virtual Display* GetDisplay();
     virtual bool GetBatteryLevel(int &level, bool& charging, bool& discharging);
+    virtual std::string GetUuid() { return uuid_; }
+    virtual std::string GetDeviceStatusJson() = 0;
     virtual void SetPowerSaveLevel(PowerSaveLevel level) = 0;
+protected:
+    std::string uuid_;
 };
 #define DECLARE_BOARD(BOARD_CLASS_NAME) \\
 void* create_board() { \\
@@ -831,6 +882,7 @@ public:
     virtual std::string GetBoardType() override;
     virtual void SetPowerSaveLevel(PowerSaveLevel level) override;
     virtual AudioCodec* GetAudioCodec() override { return nullptr; }
+    virtual std::string GetDeviceStatusJson() override;
     void EnterWifiConfigMode();
 };
 """,
@@ -863,6 +915,9 @@ TARGETS = [
     os.path.join(CLAWDIN, "render", "pixel_font.cc"),
     os.path.join(CLAWDIN, "game", "snake_game.cc"),
     os.path.join(CLAWDIN, "game", "voice_commands.cc"),
+    os.path.join(CLAWDIN, "sync", "studio_sync_protocol.cc"),
+    os.path.join(CLAWDIN, "sync", "device_settings.cc"),
+    os.path.join(CLAWDIN, "sync", "studio_sync_esp.cc"),
     os.path.join(CLAWDIN, "ble", "json_lite.cc"),
     os.path.join(CLAWDIN, "ble", "line_assembler.cc"),
     os.path.join(CLAWDIN, "ble", "buddy_protocol.cc"),
@@ -903,6 +958,7 @@ def main() -> int:
         os.path.join(CLAWDIN, "drivers"),
         os.path.join(CLAWDIN, "ble"),
         os.path.join(CLAWDIN, "game"),
+        os.path.join(CLAWDIN, "sync"),
         os.path.join(FIRMWARE, "face", "include"),
         XIAOZHI_MAIN,
         os.path.join(XIAOZHI_MAIN, "display"),

@@ -297,7 +297,6 @@ def files(tmp_path, monkeypatch):
     status_file = tmp_path / "device" / "status.json"
     monkeypatch.setenv("STUDIO_SETTINGS_FILE", str(settings_file))
     monkeypatch.setenv(state.STATUS_FILE_ENV, str(status_file))
-    monkeypatch.setattr(xiaozhi_hook, "_LOCK", None)
     return settings_file, status_file
 
 

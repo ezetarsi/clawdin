@@ -70,6 +70,14 @@ list(APPEND SOURCES
     "${CLAWDIN_DIR}/relay/relay_esp.cc"
 )
 
+# Clawdin Studio al toque mientras está en línea (sync/): el long-poll con
+# esp_http_client y los ajustes que comparte con las herramientas MCP.
+list(APPEND SOURCES
+    "${CLAWDIN_DIR}/sync/studio_sync_protocol.cc"
+    "${CLAWDIN_DIR}/sync/device_settings.cc"
+    "${CLAWDIN_DIR}/sync/studio_sync_esp.cc"
+)
+
 list(APPEND INCLUDE_DIRS
     "${CLAWDIN_DIR}/director"
     "${CLAWDIN_DIR}/render"
@@ -78,5 +86,6 @@ list(APPEND INCLUDE_DIRS
     "${CLAWDIN_DIR}/relay"
     "${CLAWDIN_DIR}/ble"
     "${CLAWDIN_DIR}/game"
+    "${CLAWDIN_DIR}/sync"
     "${CLAWDIN_FACE_DIR}/include"
 )

@@ -25,7 +25,7 @@ Se despliega con Docker Compose, igual que upstream, más Caddy para el TLS.
 
 | Archivo | Para qué |
 |---|---|
-| `Dockerfile` | Parte de la imagen oficial `server_0.9.7`, instala `anthropic` y `pedalboard`, copia `server/clawdin`, la página del Studio (`studio/`) y las muestras de voz, y aplica `install_into_server` (puentes + parches de intents y de `helloHandle.py` para los ajustes del aparato). La misma imagen corre el server de voz y el Studio. |
+| `Dockerfile` | Parte de la imagen oficial `server_0.9.7`, instala `anthropic` y `pedalboard`, copia `server/clawdin`, la página del Studio (`studio/`) y las muestras de voz, y aplica `install_into_server` (puentes + parches de intents y de `helloHandle.py` y `http_server.py` para los ajustes del aparato). La misma imagen corre el server de voz y el Studio. |
 | `entrypoint.sh` | En cada arranque del server de voz arma `data/.config.yaml` desde `server/config.example.yaml` y el `.env`, y verifica la instalación. El Studio no lo usa. |
 | `docker-compose.yml` | Servicios `xiaozhi` y `studio` (sin puertos publicados) y `caddy` (80/443). |
 | `docker-compose.lan.yml` | Para probar en la red local sin dominio ni TLS. |
@@ -124,7 +124,7 @@ Para guardar una copia de lo del Studio: `docker run --rm -v clawdin_studio-data
 | Ver logs | `docker compose logs -f xiaozhi` (y `studio`, `caddy`) |
 | Cambiar la voz | En el Studio, sección *Voz* (vale desde la frase siguiente). `CLAWDIN_TTS_PRESET` del `.env` es la que se usa mientras no elijas una ahí. |
 | Publicar firmware nuevo | En el Studio, *Actualizaciones*: subir el .zip de GitHub Actions y *Usar para el OTA*. Clawdin la baja al prenderse. |
-| Ajustes del aparato | En el Studio, *Personalidad y horarios*, *Dispositivo* y *Redes WiFi*. Lo del aparato se aplica la próxima vez que Clawdin se conecta (despertalo); `docker compose logs xiaozhi \| grep device_sync` muestra qué aplicó. |
+| Ajustes del aparato | En el Studio, *Personalidad y horarios*, *Dispositivo* y *Redes WiFi*. Si Clawdin está en línea (su firmware le pregunta al server cada ~25 s por `/xiaozhi/clawdin/sync`), le llega en unos segundos; si no, la próxima vez que se conecte. `docker compose logs xiaozhi \| grep device_sync` muestra qué le mandó y qué aplicó. |
 | Cambiar de ASR | `CLAWDIN_ASR=ClawdinASROpenAI` y `OPENAI_API_KEY` en `.env` |
 | Actualizar Clawdin | `git pull && docker compose up -d --build` |
 | Ver la config generada | `docker compose exec xiaozhi cat data/.config.yaml`. Las claves de las APIs quedan como `${VARIABLE}` (se leen del entorno), pero `CLAWDIN_AUTH_KEY` está escrita: no la compartas |
@@ -182,6 +182,14 @@ server {
         proxy_pass http://127.0.0.1:8003;
         proxy_set_header X-Real-IP $remote_addr;
     }
+    # El long-poll de la placa (lo del Studio al toque): el server lo tiene hasta 30 s.
+    location /xiaozhi/clawdin/ {
+        if ($clawdin_ok = 0) { return 404; }
+        proxy_pass http://127.0.0.1:8003;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_read_timeout 90s;
+    }
     location /xiaozhi/ { return 404; }
     location /mcp/ { return 404; }
     # Hablar (docs/hablar.md): un WebSocket al Studio. Sin el Upgrade, el Studio
@@ -212,7 +220,7 @@ nginx no acepta guiones bajos en nombres de encabezado por defecto, pero `Device
 
 1. Python 3.10 y `ffmpeg`, `libopus0`, `tzdata` del sistema.
 2. `git clone --branch v0.9.7 https://github.com/xinnan-tech/xiaozhi-esp32-server` y, en `main/xiaozhi-server`, un venv con `pip install -r requirements.txt` y `pip install -r <clawdin>/deploy/requirements-clawdin.txt -c requirements.txt`.
-3. `PYTHONPATH=<clawdin>/server python -m clawdin.deploy.install_into_server <xiaozhi-server>` (puentes y los dos parches: intents y `helloHandle.py`).
+3. `PYTHONPATH=<clawdin>/server python -m clawdin.deploy.install_into_server <xiaozhi-server>` (puentes y los parches: intents, `helloHandle.py` y `http_server.py`).
 4. Una unidad de systemd con `WorkingDirectory=<xiaozhi-server>`, `EnvironmentFile=<clawdin>/deploy/.env`, `Environment=PYTHONPATH=<clawdin>/server TZ=America/Argentina/Buenos_Aires CLAWDIN_PROMPT_TEMPLATE=<clawdin>/server/clawdin/llm/prompt_template.txt`, `ExecStartPre=<venv>/bin/python -m clawdin.deploy.render_config --template <clawdin>/server/config.example.yaml --output <xiaozhi-server>/data/.config.yaml` y `ExecStart=<venv>/bin/python app.py`.
 5. Otra unidad para el Studio, con el mismo venv y `WorkingDirectory=<xiaozhi-server>`: `Environment=PYTHONPATH=<clawdin>/server STUDIO_DATA_DIR=<xiaozhi-server>/data/studio STUDIO_HOST=127.0.0.1`, un `EnvironmentFile=` con sólo `STUDIO_TOKEN` y `CLAWDIN_DOMAIN`, y `ExecStart=<venv>/bin/python -m clawdin.studio_api`. Para Hablar, sumale al `Environment=` `STUDIO_VOICE_WS_URL=ws://127.0.0.1:8000/xiaozhi/v1/ STUDIO_VOICE_OTA_URL=http://127.0.0.1:8003/xiaozhi/ota/` (sin Docker no hay un `xiaozhi` que resuelva). Sirve la página desde `<clawdin>/studio` y las muestras desde `<clawdin>/design/voz/muestras_preset`.
 6. Caddy o nginx delante, como arriba.

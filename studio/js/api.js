@@ -164,6 +164,9 @@ export function normalizeDevice(data) {
   const battery = d.battery && typeof d.battery === 'object' ? d.battery : null;
   const offset = typeof d.timezone_offset === 'number' && Number.isFinite(d.timezone_offset) ? d.timezone_offset : null;
   return {
+    // Le preguntó al servidor hace menos de 40 s: lo que se guarda le llega al toque.
+    online: d.online === true,
+    last_poll: text(d.last_poll),
     last_seen: text(d.last_seen),
     device_id: text(d.device_id),
     firmware_version: text(d.firmware_version),

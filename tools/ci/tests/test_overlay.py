@@ -45,6 +45,7 @@ COPIED = {
     "firmware/clawdin/relay": "main/clawdin/relay",
     "firmware/clawdin/ble": "main/clawdin/ble",
     "firmware/clawdin/game": "main/clawdin/game",
+    "firmware/clawdin/sync": "main/clawdin/sync",
     "firmware/clawdin/cmake": "main/clawdin/cmake",
     "firmware/face/include": "main/clawdin_face/include",
     "firmware/face/src": "main/clawdin_face/src",
