@@ -11,6 +11,9 @@ What it does (idempotent, safe to run again after updating Clawdin):
      xiaozhi-server's OTA never offers one board's firmware to the other)
   4. main/CMakeLists.txt: adds the Clawdin branches to the board chain
   5. main/Kconfig.projbuild: adds the two board types and enables device AEC for them
+  6. main/audio/wake_words/custom_wake_word.cc: also listens for the phrases of
+     game/voice_commands.h (more wake phrases, la viborita's directions) and
+     hands the ones that are not "wake" to clawdin::DispatchVoiceCommand
 
 The patched files keep their newline style (CRLF or LF). It refuses to touch a
 folder named third_party (D:\\clawdin\\third_party is the read-only reference
@@ -62,6 +65,35 @@ KCONFIG_ENTRIES = """    config BOARD_TYPE_CLAWDIN_AMOLED_1_75
         bool "Clawdin (Waveshare ESP32-S3-Touch-AMOLED-1.75C)"
         depends on IDF_TARGET_ESP32S3
 """
+
+WAKE_WORD_FILE = os.path.join("audio", "wake_words", "custom_wake_word.cc")
+WAKE_WORD_MARKER = "clawdin::VoiceCommands"
+# (anchor, text inserted after it, or before it when the tuple says so)
+WAKE_WORD_PATCHES = (
+    ('#define TAG "CustomWakeWord"\n', """
+// Clawdin (firmware/clawdin/tools/install_into_xiaozhi.py): more phrases from
+// game/voice_commands.h; the ones that are not "wake" go to the board.
+#if __has_include("voice_commands.h")
+#include "voice_commands.h"
+#define CLAWDIN_VOICE_COMMANDS 1
+#endif
+""", "after"),
+    ("    esp_mn_commands_clear();\n", """#ifdef CLAWDIN_VOICE_COMMANDS
+    for (const auto& c : clawdin::VoiceCommands()) {
+        commands_.push_back({c.phrase, c.text, c.action});
+        ESP_LOGI(TAG, "Command: %s, Text: %s, Action: %s", c.phrase.c_str(), c.text.c_str(), c.action.c_str());
+    }
+#endif
+""", "before"),
+    ('                if (command.action == "wake") {\n', """#ifdef CLAWDIN_VOICE_COMMANDS
+                if (command.action != "wake") {
+                    // Not a wake-up: the board handles it and detection keeps running.
+                    clawdin::DispatchVoiceCommand(command.action);
+                    continue;
+                }
+#endif
+""", "before"),
+)
 
 AEC_ANCHOR = "BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C"
 AEC_ADDITION = " || BOARD_TYPE_CLAWDIN_AMOLED_1_75 || BOARD_TYPE_CLAWDIN_AMOLED_1_75C"
@@ -161,6 +193,16 @@ def patch_kconfig(text: str) -> tuple[str, list[str]]:
     return text, notes
 
 
+def patch_custom_wake_word(text: str) -> tuple[str, str]:
+    if WAKE_WORD_MARKER in text:
+        return text, "ya tiene las frases de Clawdin"
+    for anchor, addition, where in WAKE_WORD_PATCHES:
+        if text.count(anchor) != 1:
+            raise SystemExit(f"{WAKE_WORD_FILE}: no encontré {anchor.strip()!r} (¿cambió xiaozhi?)")
+        text = text.replace(anchor, anchor + addition if where == "after" else addition + anchor, 1)
+    return text, "agregadas las frases de Clawdin"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawTextHelpFormatter)
@@ -210,9 +252,15 @@ def main() -> int:
     for n in notes:
         log(f"main/Kconfig.projbuild: {n}")
 
+    wake_path = os.path.join(main_dir, WAKE_WORD_FILE)
+    wake, wake_nl = read_text(wake_path)
+    wake, wake_note = patch_custom_wake_word(wake)
+    log(f"main/{WAKE_WORD_FILE.replace(os.sep, '/')}: {wake_note}")
+
     if not args.dry_run:
         write_text(cmake_path, cmake, cmake_nl)
         write_text(kconfig_path, kconfig, kconfig_nl)
+        write_text(wake_path, wake, wake_nl)
     log("Listo." if not args.dry_run else "Simulacion: no se escribio nada.")
     return 0
 

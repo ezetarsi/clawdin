@@ -61,6 +61,7 @@ SOURCES += [
 
 SOURCES += [
     os.path.join(CLAWDIN, "game", "snake_game.cc"),
+    os.path.join(CLAWDIN, "game", "voice_commands.cc"),
     os.path.join(HERE, "test_snake.cc"),
 ]
 

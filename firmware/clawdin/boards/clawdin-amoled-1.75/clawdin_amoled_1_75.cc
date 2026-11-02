@@ -39,6 +39,7 @@
 #include "clawdin_face_display.h"
 #include "qmi8658.h"
 #include "relay_esp.h"
+#include "voice_commands.h"
 
 #define TAG "ClawdinAmoled175"
 
@@ -408,11 +409,30 @@ private:
         mcp_server.AddTool("self.game.start",
             "Start a game on Clawdin's touch screen. The only game is 'snake' (la viborita): use "
             "it when the user asks to play la viborita / snake. The user plays by swiping on the "
-            "screen; BOOT or the wake word ends it.",
+            "screen or saying arriba / abajo / izquierda / derecha; BOOT or the wake word ends it.",
             PropertyList({Property("name", kPropertyTypeString, std::string("snake"))}),
             [this](const PropertyList& properties) -> ReturnValue {
                 return display_->StartGame(properties["name"].value<std::string>().c_str());
             });
+    }
+
+    // More MultiNet phrases (game/voice_commands.h), spelled for the English model
+    // (mn7_en): other ways to say the wake word, with the stress of "Claudín", and
+    // la viborita's directions in Spanish and in English.
+    void InitializeVoiceCommands() {
+        static constexpr const char* kWakeText = "Hola Clawdin";  // what the server gets
+        clawdin::AddVoiceCommand("ola claudeen", kWakeText, "wake");
+        clawdin::AddVoiceCommand("claudito", kWakeText, "wake");
+        static constexpr const char* kDirections[][2] = {
+            {"ah ree bah", "up"},     {"up", "up"},       // arriba
+            {"ah bah ho", "down"},    {"down", "down"},   // abajo
+            {"ees kee er dah", "left"}, {"left", "left"},  // izquierda
+            {"deh reh chah", "right"}, {"right", "right"},  // derecha
+        };
+        for (const auto& d : kDirections) clawdin::AddVoiceCommand(d[0], "", d[1]);
+        clawdin::SetVoiceCommandHandler([this](const std::string& action) {
+            display_->OnVoiceCommand(action);
+        });
     }
 
 public:
@@ -429,6 +449,7 @@ public:
         InitializePowerSensing();
         InitializeButtons();
         InitializeTools();
+        InitializeVoiceCommands();
 #if CLAWDIN_BUDDY_BLE
         clawdin::StartBuddyBle(display_);
 #endif

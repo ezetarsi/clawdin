@@ -35,7 +35,8 @@ needs_reference = pytest.mark.skipif(
 )
 pytestmark = [needs_bash]
 
-PATCHED = {"CMakeLists.txt", "main/CMakeLists.txt", "main/Kconfig.projbuild", "sdkconfig.defaults"}
+PATCHED = {"CMakeLists.txt", "main/CMakeLists.txt", "main/Kconfig.projbuild", "sdkconfig.defaults",
+           "main/audio/wake_words/custom_wake_word.cc"}
 COPIED = {
     "firmware/clawdin/director": "main/clawdin/director",
     "firmware/clawdin/render": "main/clawdin/render",
@@ -316,3 +317,15 @@ def test_fetch_refuses_to_write_into_the_reference_third_party():
 def test_fetch_rejects_unknown_upstreams():
     proc = run_bash(FETCH, "otro", str(scratch("fetch")))
     assert proc.returncode != 0 and "desconocido" in proc.stderr
+
+
+def test_custom_wake_word_listens_for_clawdin_phrases(tree):
+    """Las frases de game/voice_commands.h: más formas de despertarlo y la viborita por voz."""
+    text = (tree / "main" / "audio" / "wake_words" / "custom_wake_word.cc").read_text(encoding="utf-8")
+    original = (XIAOZHI_REF / "main" / "audio" / "wake_words" / "custom_wake_word.cc").read_text(encoding="utf-8")
+    assert text.count('#if __has_include("voice_commands.h")') == 1
+    assert text.count("clawdin::VoiceCommands()") == 1
+    assert text.count("clawdin::DispatchVoiceCommand(command.action)") == 1
+    # Sólo agrega: sin las líneas de Clawdin queda igual que upstream.
+    assert len(text.splitlines()) - len(original.splitlines()) == 20
+    assert (tree / "main" / "clawdin" / "game" / "voice_commands.h").is_file()

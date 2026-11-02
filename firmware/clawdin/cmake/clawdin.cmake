@@ -45,6 +45,7 @@ list(APPEND SOURCES
     "${CLAWDIN_DIR}/render/frame_compositor.cc"
     "${CLAWDIN_DIR}/render/pixel_font.cc"
     "${CLAWDIN_DIR}/game/snake_game.cc"
+    "${CLAWDIN_DIR}/game/voice_commands.cc"
     "${CLAWDIN_DIR}/display/face_bridge.cc"
     "${CLAWDIN_DIR}/display/clawdin_face_display.cc"
     "${CLAWDIN_DIR}/drivers/qmi8658.cc"

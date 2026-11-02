@@ -17,6 +17,7 @@ xiaozhi sigue haciendo todo lo de voz (micrófono, wake word, WebSocket con el s
 | `render/frame_compositor.*` | Rasteriza los rectángulos del motor de caras en franjas RGB565 y calcula qué franjas cambiaron | No |
 | `render/pixel_font.*` | Fuente de 5 × 7 en mayúsculas para los carteles (WiFi, activación, el comando del permiso) | No |
 | `game/snake_game.*` | La viborita: el tablero, la víbora, las manzanas, el dibujo y los deslizamientos del táctil | No |
+| `game/voice_commands.*` | Frases de más para MultiNet: otras formas de despertarlo ("claudito") y la viborita por voz (arriba, abajo, izquierda, derecha, en castellano o en inglés). `install_into_xiaozhi.py` parchea `custom_wake_word.cc` para que las escuche | No |
 | `display/face_bridge.*` | Aplica las órdenes del director al `FaceEngine` (alternativas, cortes, `after`) | No |
 | `display/clawdin_face_display.*` | El `Display` de xiaozhi: tarea de dibujo, táctil, brillo, sensores, persistencia | Sí |
 | `drivers/qmi8658.*` | Lectura mínima del acelerómetro QMI8658 | Sí |

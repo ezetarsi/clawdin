@@ -6,6 +6,7 @@
 #include "frame_compositor.h"
 #include "mini_test.h"
 #include "snake_game.h"
+#include "voice_commands.h"
 
 using namespace clawdin;
 
@@ -369,4 +370,49 @@ TEST(swipe_tap_needs_a_still_finger) {
     s.Move(118, 100);
     CHECK(s.Up(118, 100).kind == SwipeTracker::Kind::None);  // moved, but not a swipe
     CHECK(s.Up(0, 0).kind == SwipeTracker::Kind::None);      // no press
+}
+
+TEST(snake_by_voice_never_goes_faster_than_the_voice_floor) {
+    SnakeConfig c = SmallBoard();
+    c.voice_min_step_ms = 450;
+    SnakeGame g(c);
+    g.Reset(1234);
+    CHECK(g.step_ms() == 200);
+    g.set_voice(true);
+    CHECK(g.step_ms() == 450);  // slower than the start speed too
+    g.Steer(SnakeDir::Up, 0);
+    CHECK(g.phase() == SnakePhase::Playing);
+    CHECK(g.Tick(449) == 0);
+    CHECK(g.head().y == 4);
+    g.Tick(450);
+    CHECK(g.head().y == 3);
+    g.Reset(99);  // a new round is by touch until a voice command says otherwise
+    CHECK(!g.voice());
+    CHECK(g.step_ms() == 200);
+}
+
+TEST(voice_commands_register_once_and_dispatch_to_the_handler) {
+    const size_t before = VoiceCommands().size();
+    AddVoiceCommand("ah ree bah", "", "up");
+    AddVoiceCommand("ah ree bah", "", "up");
+    AddVoiceCommand("claudito", "Hola Clawdin", "wake");
+    CHECK(VoiceCommands().size() == before + 2);
+    CHECK(VoiceCommands().back().text == "Hola Clawdin");
+
+    std::vector<std::string> got;
+    DispatchVoiceCommand("up");  // no handler yet: nothing happens
+    SetVoiceCommandHandler([&got](const std::string& action) { got.push_back(action); });
+    DispatchVoiceCommand("left");
+    CHECK(got.size() == 1 && got[0] == "left");
+    SetVoiceCommandHandler(nullptr);
+}
+
+TEST(voice_command_actions_map_to_directions) {
+    SnakeDir d = SnakeDir::Right;
+    CHECK(ParseSnakeDirection("up", &d) && d == SnakeDir::Up);
+    CHECK(ParseSnakeDirection("down", &d) && d == SnakeDir::Down);
+    CHECK(ParseSnakeDirection("left", &d) && d == SnakeDir::Left);
+    CHECK(ParseSnakeDirection("right", &d) && d == SnakeDir::Right);
+    CHECK(!ParseSnakeDirection("wake", &d));
+    CHECK(d == SnakeDir::Right);
 }

@@ -88,6 +88,7 @@ void SnakeGame::Reset(uint32_t seed) {
     has_time_ = false;
     over_since_ = 0;
     ate_at_ms_ = 0;
+    voice_ = false;
     PlaceApple();
 }
 
@@ -109,8 +110,9 @@ void SnakeGame::PlaceApple() {
 
 uint32_t SnakeGame::step_ms() const {
     const uint32_t faster = static_cast<uint32_t>(score_) * cfg_.speedup_ms;
-    if (faster >= cfg_.start_step_ms - cfg_.min_step_ms) return cfg_.min_step_ms;
-    return cfg_.start_step_ms - faster;
+    const uint32_t step =
+        faster >= cfg_.start_step_ms - cfg_.min_step_ms ? cfg_.min_step_ms : cfg_.start_step_ms - faster;
+    return voice_ && step < cfg_.voice_min_step_ms ? cfg_.voice_min_step_ms : step;
 }
 
 void SnakeGame::Steer(SnakeDir dir, uint32_t now) {

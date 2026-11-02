@@ -16,6 +16,7 @@
 #include "pairing_overlay.h"
 #include "pixel_font.h"
 #include "settings.h"
+#include "voice_commands.h"
 
 #define TAG "ClawdinFace"
 
@@ -423,7 +424,9 @@ void ClawdinFaceDisplay::EndGame(uint32_t now, const char* why) {
 }
 
 void ClawdinFaceDisplay::TickGame(uint32_t now, VoiceState voice, bool voice_changed) {
+    const int voice_dir = voice_dir_.exchange(-1);
     if (!game_active_) return;
+    if (voice_dir >= 0) HandleGameVoice(static_cast<SnakeDir>(voice_dir), now);
     // Anything more important than a game takes the screen back.
     if (director_.open_prompt() != nullptr) {
         EndGame(now, "permission prompt");
@@ -461,6 +464,26 @@ void ClawdinFaceDisplay::HandleGameTouch(SwipeTracker::Gesture gesture, uint32_t
     } else if (snake_.phase() == SnakePhase::Over && now - snake_.over_since_ms() >= kGameRestartGuardMs) {
         snake_.Reset(esp_random());  // a tap after losing: another round
     }
+}
+
+void ClawdinFaceDisplay::OnVoiceCommand(const std::string& action) {
+    SnakeDir dir;
+    if (!ParseSnakeDirection(action, &dir)) {
+        ESP_LOGW(TAG, "Unknown voice command '%s'", action.c_str());
+        return;
+    }
+    ESP_LOGI(TAG, "Voice command: %s", action.c_str());
+    voice_dir_.store(static_cast<int>(dir));
+}
+
+void ClawdinFaceDisplay::HandleGameVoice(SnakeDir dir, uint32_t now) {
+    game_input_ms_ = now;
+    if (snake_.phase() == SnakePhase::Over) {
+        if (now - snake_.over_since_ms() < kGameRestartGuardMs) return;
+        snake_.Reset(esp_random());  // a direction after losing: another round, already moving
+    }
+    snake_.set_voice(true);
+    snake_.Steer(dir, now);
 }
 
 // ---------------------------------------------------------------------------

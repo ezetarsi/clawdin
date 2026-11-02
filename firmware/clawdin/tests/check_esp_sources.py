@@ -829,6 +829,7 @@ TARGETS = [
     os.path.join(CLAWDIN, "render", "frame_compositor.cc"),
     os.path.join(CLAWDIN, "render", "pixel_font.cc"),
     os.path.join(CLAWDIN, "game", "snake_game.cc"),
+    os.path.join(CLAWDIN, "game", "voice_commands.cc"),
     os.path.join(CLAWDIN, "ble", "json_lite.cc"),
     os.path.join(CLAWDIN, "ble", "line_assembler.cc"),
     os.path.join(CLAWDIN, "ble", "buddy_protocol.cc"),

@@ -40,6 +40,9 @@ def prepare() -> None:
     for name in ("CMakeLists.txt", "Kconfig.projbuild"):
         shutil.copy2(os.path.join(XIAOZHI, "main", name), os.path.join(SCRATCH, "main", name))
     shutil.copy2(os.path.join(XIAOZHI, "scripts", "build.py"), os.path.join(SCRATCH, "scripts", "build.py"))
+    wake_words = os.path.join("main", "audio", "wake_words")
+    os.makedirs(os.path.join(SCRATCH, wake_words))
+    shutil.copy2(os.path.join(XIAOZHI, wake_words, "custom_wake_word.cc"), os.path.join(SCRATCH, wake_words))
     # Stock boards' config.json, so the duplicate/manufacturer checks see them.
     # Boards with "build_options" need component Kconfig files that the scratch
     # copy does not have, so they are left out.

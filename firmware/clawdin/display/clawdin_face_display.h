@@ -123,6 +123,9 @@ public:
     bool StartGame(const char* name);
     void StopGame();
     bool game_active();
+    // A voice command (voice_commands.h), from the audio task. Lock-free: the
+    // face task applies it on the next frame; ignored when no game is on.
+    void OnVoiceCommand(const std::string& action);
 
 protected:
     bool Lock(int timeout_ms = 0) override;
@@ -146,6 +149,7 @@ private:
     void TickGame(uint32_t now, VoiceState voice, bool voice_changed);  // with the lock held
     void EndGame(uint32_t now, const char* why);                       // with the lock held
     void HandleGameTouch(SwipeTracker::Gesture gesture, uint32_t now);  // with the lock held
+    void HandleGameVoice(SnakeDir dir, uint32_t now);                   // with the lock held
     static uint32_t NowMs();
 
     ClawdinDisplayConfig cfg_;
@@ -207,6 +211,7 @@ private:
 
     std::atomic<uint8_t> user_brightness_{75};
     std::atomic<int32_t> pairing_passkey_{-1};  // -1: no pairing in progress
+    std::atomic<int> voice_dir_{-1};            // pending SnakeDir from a voice command, -1: none
 
     // BOOT edges: single producer (esp_timer task), single consumer (face task).
     struct BootEdge {

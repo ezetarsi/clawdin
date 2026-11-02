@@ -29,6 +29,9 @@ struct SnakeConfig {
     uint32_t start_step_ms = 260;  // one cell every 260 ms at the start...
     uint32_t min_step_ms = 110;    // ...and never faster than this
     uint32_t speedup_ms = 8;       // per apple
+    // Steering by voice (voice_commands.h) reacts half a second late: once a
+    // round gets a voice command, it never goes faster than this.
+    uint32_t voice_min_step_ms = 450;
 };
 
 // What happened in a Tick (bit mask).
@@ -72,6 +75,9 @@ public:
     int best() const { return best_; }
     void set_best(int best) { best_ = best; }
     int length() const { return length_; }
+    // This round is played by voice (slower, see voice_min_step_ms). Reset clears it.
+    void set_voice(bool voice) { voice_ = voice; }
+    bool voice() const { return voice_; }
     SnakeDir direction() const { return dir_; }
     SnakeCell head() const { return Segment(0); }
     SnakeCell apple() const { return apple_; }
@@ -109,6 +115,7 @@ private:
     uint32_t over_since_ = 0;
     uint32_t ate_at_ms_ = 0;
     bool has_time_ = false;
+    bool voice_ = false;
 };
 
 // Turns raw touch points (screen pixels) into swipes and taps. A swipe fires
