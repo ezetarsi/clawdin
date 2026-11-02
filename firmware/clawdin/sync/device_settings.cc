@@ -94,6 +94,9 @@ std::string SettingsJson(ClawdinFaceDisplay* display) {
     int start = 0, end = 0;
     ReadNight(&start, &end);
     std::string out = "{\"version\":" + studio_sync::JsonString(esp_app_get_description()->version);
+    // The model the OTA files are named after (data/bin/<board>_<version>.bin):
+    // with it the server knows which update is for this board.
+    out += ",\"board\":" + studio_sync::JsonString(BOARD_NAME);
     out += std::string(",\"drama_mode\":") + (display->drama_mode() ? "true" : "false");
     out += ",\"night\":{\"start_hour\":" + std::to_string(start) + ",\"end_hour\":" + std::to_string(end) + "}";
     out += ",\"wifi_saved\":[";

@@ -19,6 +19,7 @@ reintentar, así ``applied["wifi"]`` siempre es "todo hasta acá está hecho".
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional
 
@@ -53,6 +54,9 @@ OLD_FIRMWARE = "El firmware de Clawdin no sabe hacer esto todavía: actualizalo 
 NO_ANSWER = "Clawdin no contestó a tiempo: se vuelve a probar la próxima vez que se conecte."
 _UNSUPPORTED_MARKERS = ("unknown tool", "method not implemented")
 _REJECTED_MARKERS = ("mcp错误", "devolvió error", "工具调用错误")
+
+
+BOARD_NAME_RE = re.compile(r"^[a-z0-9.-]{1,64}$")  # el de main/CMakeLists.txt de xiaozhi
 
 
 def utc_now() -> str:
@@ -146,6 +150,10 @@ def read_clawdin_settings(raw: Any, status: Dict[str, Any]) -> None:
         return
     if isinstance(data.get("version"), str) and data["version"]:
         status["firmware_version"] = data["version"][:32]
+    # El modelo (BOARD_NAME): con él se sabe qué archivo de data/bin es para esta placa.
+    # Sólo lo manda el firmware que sabe buscar una actualización al toque.
+    if isinstance(data.get("board"), str) and BOARD_NAME_RE.match(data["board"]):
+        status["board"] = data["board"]
     if isinstance(data.get("drama_mode"), bool):
         status["drama_mode"] = data["drama_mode"]
     night = data.get("night")

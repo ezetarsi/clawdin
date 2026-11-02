@@ -9,7 +9,8 @@
 // keep-alive HTTPS connection (esp_http_client; its buffers and mbedTLS's go
 // to PSRAM with xiaozhi's sdkconfig), applies what comes back on xiaozhi's
 // main task through device_settings.h (the same code the MCP tools run),
-// reports and, if asked, reboots last. On any error (no network, 401, 404 from
+// reports and, if asked, reboots last (or asks xiaozhi's OTA for the version
+// the Studio offers, the same check as at boot). On any error (no network, 401, 404 from
 // a server without the endpoint, a bad plan) it backs off from 5 s to 5 min.
 //
 // The connection-time sync through MCP (device_sync's hello hook) stays: it is

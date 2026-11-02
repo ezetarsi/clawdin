@@ -783,6 +783,7 @@ void ble_svc_gatt_init(void);
     # ---- xiaozhi stubs (only what Clawdin uses, signatures copied from the real headers) ----
     "application.h": """#pragma once
 #include <functional>
+#include <string>
 #include <string_view>
 #include "device_state.h"
 // audio/audio_service.h de xiaozhi: sólo lo que mira la capa BLE.
@@ -800,6 +801,23 @@ public:
     void ToggleChatState();
     void PlaySound(const std::string_view& sound);
     void Reboot();
+    bool UpgradeFirmware(const std::string& url, const std::string& version = "");
+};
+""",
+    # main/ota.h de xiaozhi (incluye network_error.h, de un componente): sólo lo
+    # que usa el sync del Studio para buscar una actualización sin reiniciar.
+    "ota.h": """#pragma once
+#include <expected>
+#include <string>
+struct NetworkError {};
+class Ota {
+public:
+    Ota();
+    ~Ota();
+    std::expected<void, NetworkError> CheckVersion();
+    bool HasNewVersion();
+    const std::string& GetFirmwareVersion() const;
+    const std::string& GetFirmwareUrl() const;
 };
 """,
     # main/assets/lang_config.h lo genera scripts/gen_lang.py al compilar; los
@@ -974,7 +992,9 @@ def main() -> int:
             "-Wall", "-Wextra", "-Wno-unused-parameter", "-Werror=format",
             "-Wno-c99-designator", "-Wno-gnu-anonymous-struct", "-Wno-nested-anon-types",
             "-Wno-address-of-temporary", "-Wno-missing-field-initializers",
-            "-DCONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75=1"]
+            "-DCONFIG_BOARD_TYPE_CLAWDIN_AMOLED_1_75=1",
+            # main/CMakeLists.txt de xiaozhi la define para el componente main.
+            '-DBOARD_NAME="clawdin-amoled-1.75"']
     for inc in includes:
         base += ["-I", inc]
     failed = 0

@@ -131,7 +131,7 @@ No hay un servicio de OTA aparte: Clawdin usa el chequeo de versión de xiaozhi 
 
 1. Subí el build nuevo en *Actualizaciones* (queda publicado, todavía sin ofrecerse).
 2. Tocá **Usar para el OTA**. El Studio copia la app a `data/bin/<placa>_<versión>.bin` del server de voz (por ejemplo `clawdin-amoled-1.75_0.2.0.bin`), verificando el sha256, y saca la anterior: siempre hay una sola versión ofrecida.
-3. La próxima vez que Clawdin se prenda, le pregunta al servidor (`POST https://<dominio>/xiaozhi/ota/`, con su MAC y su versión). Si la ofrecida es más nueva, la baja de `/xiaozhi/ota/download/…`, la graba en la otra partición y se reinicia solo (la cara muestra `actualizando`). El WiFi y lo que recuerda no se pierden.
+3. Clawdin le pregunta al servidor (`POST https://<dominio>/xiaozhi/ota/`, con su MAC y su versión) cada vez que se prende y, si está en línea, también apenas tocás el botón: el long-poll del Studio le avisa que hay una versión nueva para su placa (ver [`server/clawdin/device_sync/http_sync.py`](server/clawdin/device_sync/http_sync.py)). Si la ofrecida es más nueva, la baja de `/xiaozhi/ota/download/…`, la graba en la otra partición y se reinicia solo (la cara muestra `actualizando`). El WiFi y lo que recuerda no se pierden.
 
 Lo que conviene saber:
 
@@ -217,7 +217,6 @@ Lo que falta para cerrar v1:
 - Los tres gestos que el director pide y el motor todavía no tiene: `fallo`, `en_la_compu` y `subir_nivel_compacto` (hoy usan `ups`, `no_entendi` y `te_vi`).
 - Silenciar los sonidos propios de xiaozhi en modo oficina y de noche. El pip de un permiso en el bolsillo queda afuera en modo oficina (si no, casi nunca sonaría; de noche ya no suena): ver [docs/aviso-y-cortados.md](docs/aviso-y-cortados.md#1-aviso-en-el-bolsillo).
 - Memoria corta de la charla (`mem_local_short` del servidor con Claude).
-- Pedirle a Clawdin que busque una actualización sin reiniciarlo.
 - ASR en streaming para bajar la latencia de la primera respuesta.
 
 ### v3: más Clawdin

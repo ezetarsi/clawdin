@@ -394,3 +394,97 @@ def test_report_keeps_the_applied_value_not_the_brightness_mid_fade():
     new = http_sync.apply_report(settings, {"brightness": 10}, report, now="2026-11-02T18:00:00Z")
     assert new["brightness"] == 100
     assert new["applied"]["brightness"] == 5
+
+
+# --------------------------------------------------------------------------- actualización al toque
+NEW_BOARD = {"firmware_version": "0.0.0.40", "board": "clawdin-amoled-1.75", "applied": {"volume": 7}}
+
+
+def test_the_offered_firmware_is_the_newest_file_for_that_board(tmp_path):
+    for name in ("clawdin-amoled-1.75_0.0.0.41.bin", "clawdin-amoled-1.75_0.0.0.9.bin",
+                 "clawdin-amoled-1.75c_0.0.0.50.bin", "clawdin-amoled-1.75_beta.bin", "notas.txt"):
+        (tmp_path / name).write_bytes(b"x")
+    assert http_sync.offered_firmware(tmp_path, "clawdin-amoled-1.75") == "0.0.0.41"
+    assert http_sync.offered_firmware(tmp_path, "clawdin-amoled-1.75c") == "0.0.0.50"
+    assert http_sync.offered_firmware(tmp_path, "otra") is None
+    assert http_sync.offered_firmware(tmp_path / "no-esta", "clawdin-amoled-1.75") is None
+
+
+def test_a_newer_firmware_goes_in_the_plan_alone():
+    plan = build_plan({}, NEW_BOARD, "0.0.0.41")
+    assert plan == {"rev": 7, "update": "0.0.0.41"}
+    assert http_sync.describe_plan(plan) == "update 0.0.0.41"
+    # Con lo demás pendiente va junto, sin cambiar la revisión.
+    plan = build_plan(SETTINGS, NEW_BOARD, "0.0.0.41")
+    assert plan["update"] == "0.0.0.41" and plan["rev"] == 16
+    # La misma versión o una más vieja: nada.
+    assert build_plan({}, NEW_BOARD, "0.0.0.40") is None
+    assert build_plan({}, NEW_BOARD, "0.0.0.39") is None
+    assert build_plan({}, NEW_BOARD, None) is None
+    # Sin saber qué versión tiene, no se le ofrece nada.
+    assert build_plan({}, {"board": "clawdin-amoled-1.75"}, "0.0.0.41") is None
+
+
+def test_the_update_goes_once_and_again_after_half_an_hour():
+    report = {"rev": 7, "results": {}, "update": "0.0.0.41"}
+    status = apply_report({}, NEW_BOARD, report, now="2026-11-02T18:00:00Z")
+    assert status["update_tried"] == "0.0.0.41" and status["update_tried_at"] == "2026-11-02T18:00:00Z"
+    tried_at = 1793642400.0  # 2026-11-02T18:00:00Z
+    assert build_plan({}, status, "0.0.0.41", now=tried_at + 60) is None
+    assert build_plan({}, status, "0.0.0.41", now=tried_at + http_sync.UPDATE_RETRY_SECONDS + 1)["update"] == "0.0.0.41"
+    # Otra versión nueva no espera.
+    assert build_plan({}, status, "0.0.0.42", now=tried_at + 60)["update"] == "0.0.0.42"
+    # Un informe con cualquier cosa en "update" no se anota.
+    assert "update_tried" not in apply_report({}, NEW_BOARD, {"rev": 7, "update": "../../x"})
+
+
+def test_the_report_learns_the_board_model():
+    report = {"rev": 1, "settings": {"version": "0.0.0.41", "board": "clawdin-amoled-1.75"}}
+    assert apply_report({}, {}, report)["board"] == "clawdin-amoled-1.75"
+    report["settings"]["board"] = "Mal Nombre/../"
+    assert "board" not in apply_report({}, {}, report)
+
+
+def test_choosing_a_version_for_the_ota_wakes_the_waiting_poll(files, tmp_path, monkeypatch):
+    settings_file, status_file = files
+    write_json(settings_file, {})
+    write_json(status_file, NEW_BOARD)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "clawdin-amoled-1.75_0.0.0.40.bin").write_bytes(b"vieja")
+    monkeypatch.setenv(hub_module.OTA_BIN_DIR_ENV, str(bin_dir))
+
+    async def go():
+        handlers = SyncHandlers(FakeAuth(), hub=hub_module.Hub(also=hub_module.ota_bin_dir, watch_seconds=0.02))
+        async with make_client(handlers) as client:
+            poll = asyncio.ensure_future(client.get(http_sync.PATH + "?wait=20", headers=device_headers()))
+            await asyncio.sleep(0.3)
+            assert not poll.done()
+            # El Studio publica la nueva y saca la vieja (FirmwareStore._publish).
+            started = time.monotonic()
+            (bin_dir / "clawdin-amoled-1.75_0.0.0.41.bin").write_bytes(b"nueva")
+            (bin_dir / "clawdin-amoled-1.75_0.0.0.40.bin").unlink()
+            response = await asyncio.wait_for(poll, timeout=5)
+            assert response.status == 200
+            assert time.monotonic() - started < 2, "llega al toque, no a los 20 s"
+            assert (await response.json())["update"] == "0.0.0.41"
+
+    run(go())
+
+
+def test_an_old_board_that_never_said_its_model_gets_no_update(files, tmp_path, monkeypatch):
+    """Un firmware sin "update" lo ignoraría y lo volvería a pedir sin parar."""
+    _, status_file = files
+    write_json(status_file, {"firmware_version": "0.0.0.40"})
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "clawdin-amoled-1.75_0.0.0.41.bin").write_bytes(b"nueva")
+    monkeypatch.setenv(hub_module.OTA_BIN_DIR_ENV, str(bin_dir))
+
+    async def go():
+        handlers = SyncHandlers(FakeAuth(), hub=hub_module.Hub(watch_seconds=0.02))
+        async with make_client(handlers) as client:
+            response = await client.get(http_sync.PATH + "?wait=0", headers=device_headers())
+            return response.status
+
+    assert run(go()) == 204

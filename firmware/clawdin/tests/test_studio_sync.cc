@@ -23,7 +23,7 @@ TEST(studio_sync_parses_a_full_plan) {
         R"( "night": {"start_hour": 22, "end_hour": 7},)"
         R"( "wifi": [{"id": 1730000000100, "op": "add", "ssid": "Casa Ñ", "password": "secreto-123"},)"
         R"(          {"id": 1730000000101, "op": "remove", "ssid": "Vieja"}],)"
-        R"( "reboot": true, "algo_nuevo": [1, 2]})";
+        R"( "reboot": true, "update": "0.0.0.41", "algo_nuevo": [1, 2]})";
     Plan plan;
     std::string error;
     CHECK(Parse(body, &plan, &error));
@@ -38,6 +38,7 @@ TEST(studio_sync_parses_a_full_plan) {
     CHECK_STR(plan.wifi[0].password.c_str(), "secreto-123");
     CHECK(!plan.wifi[1].add && plan.wifi[1].password.empty());
     CHECK(plan.reboot);
+    CHECK_STR(plan.update.c_str(), "0.0.0.41");
     CHECK(!plan.empty());
 }
 
@@ -49,6 +50,9 @@ TEST(studio_sync_parses_a_partial_plan) {
     CHECK(!plan.has_brightness && !plan.has_drama && !plan.has_night && !plan.reboot);
     CHECK(Parse(R"({"rev": 6})", &plan, &error));
     CHECK(plan.empty());
+    // Only a new firmware to look for: that alone is a plan.
+    CHECK(Parse(R"({"rev": 6, "update": "1.2"})", &plan, &error));
+    CHECK(!plan.empty() && plan.update == "1.2");
     // An open network: empty password.
     CHECK(Parse(R"({"rev": 7, "wifi": [{"id": 3, "op": "add", "ssid": "Abierta", "password": ""}]})", &plan, &error));
     CHECK(plan.wifi[0].password.empty());
@@ -77,6 +81,12 @@ TEST(studio_sync_rejects_bad_plans_without_echoing_them) {
         R"({"rev": 1, "wifi": [{"id": 1, "op": "add", "ssid": "a\nb"}]})",
         R"({"rev": 1, "wifi": [{"id": 1, "op": "add", "ssid": "Casa", "password": "corta-1"}]})",
         R"({"rev": 1, "reboot": "sí"})",
+        R"({"rev": 1, "update": 41})",
+        R"({"rev": 1, "update": ""})",
+        R"({"rev": 1, "update": "41"})",
+        R"({"rev": 1, "update": "0.0.0.0.41"})",
+        R"({"rev": 1, "update": "0..41"})",
+        R"({"rev": 1, "update": "0.0.41-beta"})",
     };
     for (const char* body : bad) {
         Plan plan;
@@ -108,6 +118,7 @@ TEST(studio_sync_report_has_results_and_no_password) {
     results.night = "error: \"raro\"\n";
     results.wifi.push_back({7, "ok"});
     results.reboot = "ok";
+    results.update = "0.0.0.41";
     const std::string report =
         BuildReport(plan, results, R"({"version":"0.0.0.37","wifi_saved":["Casa"]})", R"({"audio_speaker":{"volume":10}})");
     CHECK(report.find("secreto") == std::string::npos);
@@ -120,6 +131,7 @@ TEST(studio_sync_report_has_results_and_no_password) {
     CHECK(clawdin::json::StringEquals(clawdin::json::Get(results_json, "night"), "error: \"raro\"\n"));
     CHECK(!clawdin::json::Get(results_json, "brightness").valid());
     CHECK(clawdin::json::StringEquals(clawdin::json::Get(root, "reboot"), "ok"));
+    CHECK(clawdin::json::StringEquals(clawdin::json::Get(root, "update"), "0.0.0.41"));
     CHECK_EQ(static_cast<int>(clawdin::json::ArraySize(clawdin::json::Get(root, "wifi"))), 1);
     CHECK(clawdin::json::Get(clawdin::json::Get(root, "settings"), "version").valid());
     CHECK(clawdin::json::Get(clawdin::json::Get(root, "device"), "audio_speaker").valid());
@@ -129,6 +141,7 @@ TEST(studio_sync_report_has_results_and_no_password) {
     CHECK(clawdin::json::Get(root, "settings").is(clawdin::json::Type::Null));
     CHECK(clawdin::json::Get(root, "device").is(clawdin::json::Type::Null));
     CHECK(!clawdin::json::Get(root, "reboot").valid());
+    CHECK(!clawdin::json::Get(root, "update").valid());
 }
 
 TEST(studio_sync_url_comes_from_the_ota_url) {

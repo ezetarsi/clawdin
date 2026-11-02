@@ -85,6 +85,25 @@ bool ParseWifi(const json::Value& array, Plan* plan, std::string* error) {
     return true;
 }
 
+// "1.2" to "1.2.3.4", like the versions the Studio takes (and Ota::ParseVersion reads).
+bool ValidVersion(const std::string& text) {
+    if (text.empty() || text.size() > kMaxVersionBytes) return false;
+    int parts = 0;
+    size_t digits = 0;
+    for (const char ch : text) {
+        if (ch == '.') {
+            if (digits == 0) return false;
+            ++parts;
+            digits = 0;
+        } else if (ch >= '0' && ch <= '9') {
+            ++digits;
+        } else {
+            return false;
+        }
+    }
+    return digits > 0 && parts >= 1 && parts <= 3;
+}
+
 void AppendResult(std::string* out, bool* first, const char* key, const std::string& result) {
     if (result.empty()) return;
     if (!*first) out->push_back(',');
@@ -183,6 +202,13 @@ bool ParsePlan(const char* body, size_t len, Plan* plan, std::string* error) {
         *error = "bad reboot";
         return false;
     }
+    const json::Value update = json::Get(root, "update");
+    if (update.valid() && !update.is(json::Type::Null) &&
+        (!ReadString(update, kMaxVersionBytes, false, &plan->update) || !ValidVersion(plan->update))) {
+        plan->update.clear();
+        *error = "bad update";
+        return false;
+    }
     return true;
 }
 
@@ -201,6 +227,7 @@ std::string BuildReport(const Plan& plan, const Results& results, const std::str
     }
     out += "]";
     if (!results.reboot.empty()) out += ",\"reboot\":" + JsonString(results.reboot);
+    if (!results.update.empty()) out += ",\"update\":" + JsonString(results.update);
     out += ",\"settings\":" + ObjectOrNull(settings_json);
     out += ",\"device\":" + ObjectOrNull(device_json);
     out += "}";

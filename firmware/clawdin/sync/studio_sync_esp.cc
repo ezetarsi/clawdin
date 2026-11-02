@@ -19,6 +19,7 @@
 #include "application.h"
 #include "board.h"
 #include "device_settings.h"
+#include "ota.h"
 #include "settings.h"
 #include "studio_sync_protocol.h"
 #include "system_info.h"
@@ -37,6 +38,9 @@ constexpr uint32_t kNotReadyCheckMs = 1000;
 constexpr uint32_t kNoUrlRetryMs = 10 * 60 * 1000;
 constexpr int kExtraTimeoutS = 10;  // over the server's hold, for the network
 constexpr TickType_t kApplyTimeout = pdMS_TO_TICKS(15000);
+// After asking for an update: no second TLS connection while it checks and
+// downloads (the upgrade state only starts after a 3 s alert).
+constexpr uint32_t kAfterUpdateMs = 60 * 1000;
 
 bool WifiUp() {
     esp_netif_t* netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
@@ -211,8 +215,34 @@ private:
         if (plan.reboot) {
             Disconnect();
             device_settings::RebootSoon();
+        } else if (!results.update.empty()) {
+            Disconnect();  // the download wants the TLS memory
+            CheckForUpdate(plan.update);
+            vTaskDelay(pdMS_TO_TICKS(kAfterUpdateMs));
         }
         return true;
+    }
+
+    // What xiaozhi does at boot (Application::CheckNewVersion), on its main
+    // task (like self.upgrade_firmware): ask the OTA and, if it offers a newer
+    // version, download it and reboot. If not, or it fails, nothing changes
+    // and the next boot tries again.
+    void CheckForUpdate(const std::string& offered) {
+        ESP_LOGI(TAG, "El Studio ofrece %s: pregunto al OTA", offered.c_str());
+        Application::GetInstance().Schedule([]() {
+            auto& app = Application::GetInstance();
+            if (app.GetDeviceState() != kDeviceStateIdle) return;
+            Ota ota;
+            if (!ota.CheckVersion()) {
+                ESP_LOGW(TAG, "No pude preguntar al OTA");
+                return;
+            }
+            if (!ota.HasNewVersion()) {
+                ESP_LOGI(TAG, "El OTA no tiene nada nuevo para esta placa");
+                return;
+            }
+            app.UpgradeFirmware(ota.GetFirmwareUrl(), ota.GetFirmwareVersion());
+        });
     }
 
     // Runs the plan on xiaozhi's main task (like an MCP tool) and waits for it.
@@ -240,6 +270,7 @@ private:
                 results->wifi.push_back({op.id, why.empty() ? ok : "error: " + why});
             }
             if (plan.reboot) results->reboot = ok;  // it happens after the report
+            if (!plan.update.empty() && !plan.reboot) results->update = plan.update;  // also after it
             *settings_json = device_settings::SettingsJson(display_);
             *device_json = device_settings::DeviceStatusJson();
             xSemaphoreGive(done_);

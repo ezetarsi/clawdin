@@ -14,13 +14,15 @@
 //      "night": {"start_hour": 22, "end_hour": 7},
 //      "wifi": [{"id": 1730000000100, "op": "add", "ssid": "Casa", "password": "..."},
 //               {"id": 1730000000101, "op": "remove", "ssid": "Vieja"}],
-//      "reboot": true}
+//      "reboot": true, "update": "0.0.0.41"}
 //
-// Every key but "rev" is optional. The board applies it (reboot last) and
-// POSTs the report to the same URL:
+// Every key but "rev" is optional. "update" is the firmware version the
+// Studio offers by OTA, newer than the board's: the board asks xiaozhi's OTA
+// right away (the same check as at boot) instead of waiting for a reboot. The
+// board applies it (reboot and update last) and POSTs the report to the same URL:
 //
 //     {"rev": ..., "results": {"volume": "ok", "night": "error: ..."},
-//      "wifi": [{"id": ..., "result": "ok"}], "reboot": "ok",
+//      "wifi": [{"id": ..., "result": "ok"}], "reboot": "ok", "update": "0.0.0.41",
 //      "settings": {self.clawdin.get_settings}, "device": {self.get_device_status}}
 //
 // The report never carries a password (only the ids of the operations).
@@ -38,6 +40,7 @@ constexpr size_t kMaxWifiOps = 10;
 constexpr size_t kMaxSsidBytes = 32;
 constexpr size_t kMaxPasswordBytes = 64;
 constexpr size_t kMaxPlanBytes = 4096;
+constexpr size_t kMaxVersionBytes = 32;
 
 struct WifiOp {
     int64_t id = 0;
@@ -59,20 +62,23 @@ struct Plan {
     int night_end = 0;
     std::vector<WifiOp> wifi;
     bool reboot = false;
+    std::string update;  // a version ("0.0.0.41"), or empty
 
     bool empty() const {
-        return !has_volume && !has_brightness && !has_drama && !has_night && wifi.empty() && !reboot;
+        return !has_volume && !has_brightness && !has_drama && !has_night && wifi.empty() && !reboot &&
+               update.empty();
     }
 };
 
 // Parses a 200 body. false (with a short reason, never the body) if it is not
 // a valid plan: bad JSON, out-of-range values, too many or malformed WiFi
-// operations. A plan with unknown keys is fine (a newer server).
+// operations, an update that is not a version. A plan with unknown keys is fine (a newer server).
 bool ParsePlan(const char* body, size_t len, Plan* plan, std::string* error);
 
-// What happened with each part of the plan: "ok" or "error: <why>".
+// What happened with each part of the plan: "ok" or "error: <why>"; `update`
+// is the version the board goes to look for (empty: it did not).
 struct Results {
-    std::string volume, brightness, drama, night, reboot;
+    std::string volume, brightness, drama, night, reboot, update;
     std::vector<std::pair<int64_t, std::string>> wifi;  // id -> result
 };
 

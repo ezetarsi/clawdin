@@ -86,7 +86,7 @@ Clawdin                                   Caddy                      xiaozhi-ser
    │ ── herramientas del aparato ─────────────────────────────────────────▶│ (se suman a las de Claude)
 ```
 
-- El OTA corre en cada encendido. La URL de OTA se fija al compilar (`CONFIG_OTA_URL`, la variable `CLAWDIN_OTA_URL` del repo en GitHub Actions) y es todo lo que el aparato sabe de su servidor: después de un chequeo exitoso, xiaozhi marca la app como buena (`MarkCurrentVersionValid`) y de ahí en más le hace caso a ese servidor. Por eso la CI no compila sin esa variable y el Studio rechaza un firmware que traiga otra URL (por ejemplo la de fábrica, la nube de xiaozhi).
+- El OTA corre en cada encendido y, con la placa en línea, también cuando el Studio elige una versión nueva (el long-poll manda `"update"` y la placa hace el mismo chequeo en ese momento). La URL de OTA se fija al compilar (`CONFIG_OTA_URL`, la variable `CLAWDIN_OTA_URL` del repo en GitHub Actions) y es todo lo que el aparato sabe de su servidor: después de un chequeo exitoso, xiaozhi marca la app como buena (`MarkCurrentVersionValid`) y de ahí en más le hace caso a ese servidor. Por eso la CI no compila sin esa variable y el Studio rechaza un firmware que traiga otra URL (por ejemplo la de fábrica, la nube de xiaozhi).
 - `server_time` pone en hora al aparato: sin eso no hay modo noche ni `reloj`. `timezone_offset: -3` en la config del server se manda como −180 minutos.
 - El token lo da el OTA a cualquier aparato que lo pida; lo que de verdad cierra el servidor es el filtro de Caddy por `Device-Id` (la MAC). Ver [deploy/README.md](../deploy/README.md).
 

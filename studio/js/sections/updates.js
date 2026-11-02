@@ -276,7 +276,7 @@ export function renderUploadActions(upload, canUpload) {
 export function renderUpdatesPage() {
   return html`${pageHeader('Actualizaciones', 'Las versiones del firmware que tiene el servidor. La que marques como destino del OTA es la que Clawdin baja solo por WiFi.')}
   <div class="notice notice-info">
-    <p><strong>Cómo funciona.</strong> Cada vez que se prende, Clawdin le pregunta al servidor si hay firmware nuevo. Si el destino del OTA es una versión más nueva que la que tiene, la baja por WiFi, la graba y se reinicia solo (la cara muestra el anillo de "Actualizando"). Nunca baja de versión: para volver a una anterior, instalala por USB desde <a href="#/firmware">Firmware</a>.</p>
+    <p><strong>Cómo funciona.</strong> Cada vez que se prende (y, si está en línea, apenas tocás <em>Usar para el OTA</em>), Clawdin le pregunta al servidor si hay firmware nuevo. Si el destino del OTA es una versión más nueva que la que tiene, la baja por WiFi, la graba y se reinicia solo (la cara muestra el anillo de "Actualizando"). Nunca baja de versión: para volver a una anterior, instalala por USB desde <a href="#/firmware">Firmware</a>.</p>
   </div>
   <section aria-labelledby="versiones-titulo">
     <h2 id="versiones-titulo" class="section-title">Versiones publicadas</h2>

@@ -19,6 +19,14 @@ voz). El plan (``build_plan``) es lo mismo que aplicaría ``sync.sync_device``
 por MCP, en el formato de ``firmware/clawdin/sync/studio_sync_protocol.h``.
 Lleva las contraseñas de las redes a agregar: nunca van al log.
 
+Si el Studio eligió para el OTA una versión más nueva que la de la placa
+(``offered_firmware``: el archivo de data/bin para su modelo, el mismo que le
+daría ``core/api/ota_handler.py``), el plan lleva ``"update": "<versión>"`` y la
+placa le pregunta al OTA en ese momento, sin esperar a reiniciarse. Se manda
+una vez por versión (``update_tried`` en status.json) y se vuelve a probar a los
+``UPDATE_RETRY_SECONDS`` si sigue con la vieja. Sólo a una placa que contó su
+modelo (``board``): las anteriores no lo entienden y lo pedirían sin parar.
+
 El POST (``apply_report``) anota en status.json lo que se aplicó (con la
 misma regla de revisiones que el gancho del hello) y cómo quedó el aparato. El
 Studio, al verlo, borra de settings.json las redes ya aplicadas.
@@ -29,16 +37,20 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
+from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional
 
+from clawdin.studio_api.firmware import UPSTREAM_BIN_RE, VERSION_RE, is_newer_version
 from clawdin.studio_api.settings_store import read_settings, settings_path
 
-from .hub import HUB, Hub, settings_signature, status_lock
+from .hub import HUB, Hub, ota_bin_dir, settings_signature, status_lock
 from .state import (
     SETTING_KEYS,
     WIFI_KEY,
     applied_revs,
+    max_rev,
     device_entries,
     pending_device_changes,
     pending_wifi_ops,
@@ -49,7 +61,7 @@ from .state import (
 )
 from .sync import _tool_args, read_clawdin_settings, read_device_status, utc_now
 
-__all__ = ["PATH", "DeviceAuth", "SyncHandlers", "add_sync_routes", "apply_report", "build_plan"]
+__all__ = ["PATH", "DeviceAuth", "SyncHandlers", "add_sync_routes", "apply_report", "build_plan", "offered_firmware"]
 
 TAG = "clawdin.device_sync"
 PATH = "/xiaozhi/clawdin/sync"
@@ -59,6 +71,9 @@ MAX_PLAN_WIFI = 10  # el firmware no acepta más por plan (studio_sync_protocol.
 MAX_REPORT_BYTES = 16 * 1024
 # La placa pregunta cada ~25 s: con esto alcanza para saber que está en línea.
 POLL_WRITE_EVERY_SECONDS = 10.0
+# Si pidió la actualización y sigue con la versión vieja (se cortó la red, el
+# OTA no contestó), se le vuelve a ofrecer pasado este tiempo.
+UPDATE_RETRY_SECONDS = 30 * 60
 
 _py_logger = logging.getLogger(TAG)
 
@@ -106,11 +121,58 @@ class DeviceAuth:
 
 
 # --------------------------------------------------------------------------- plan e informe
-def build_plan(settings: Mapping[str, Any], status: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
-    """Lo pendiente, en el formato del firmware, o None si no hay nada."""
+def offered_firmware(directory: os.PathLike, board: Optional[str]) -> Optional[str]:
+    """La versión más alta de data/bin para ese modelo: la que le daría el OTA de xiaozhi."""
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return None
+    best: Optional[str] = None
+    for name in names:
+        match = UPSTREAM_BIN_RE.match(name)
+        if not match or match.group(1) != board or not VERSION_RE.match(match.group(2)):
+            continue
+        if best is None or is_newer_version(best, match.group(2)):
+            best = match.group(2)
+    return best
+
+
+def _seconds_since(stamp: Any, now: float) -> Optional[float]:
+    if not isinstance(stamp, str):
+        return None
+    try:
+        return now - datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def wanted_update(status: Mapping[str, Any], offered: Optional[str], now: Optional[float] = None) -> Optional[str]:
+    """``offered`` si la placa la tiene que ir a buscar ahora, o None."""
+    current = status.get("firmware_version")
+    if not offered or not isinstance(current, str) or not is_newer_version(current, offered):
+        return None
+    if status.get("update_tried") == offered:
+        since = _seconds_since(status.get("update_tried_at"), time.time() if now is None else now)
+        if since is not None and 0 <= since < UPDATE_RETRY_SECONDS:
+            return None
+    return offered
+
+
+def build_plan(
+    settings: Mapping[str, Any],
+    status: Mapping[str, Any],
+    offered: Optional[str] = None,
+    *,
+    now: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
+    """Lo pendiente, en el formato del firmware, o None si no hay nada.
+
+    ``offered``: la versión del OTA para el modelo de la placa (``offered_firmware``).
+    """
     pending = pending_device_changes(settings, status)
     ops = pending_wifi_ops(settings, status)[:MAX_PLAN_WIFI]
-    if not pending and not ops:
+    update = wanted_update(status, offered, now)
+    if not pending and not ops and update is None:
         return None
     plan: Dict[str, Any] = {}
     revs: List[int] = []
@@ -134,7 +196,10 @@ def build_plan(settings: Mapping[str, Any], status: Mapping[str, Any]) -> Option
     if "reboot" in pending:
         plan["reboot"] = True
         revs.append(pending["reboot"]["rev"])
-    plan["rev"] = max(revs)
+    if update is not None:
+        plan["update"] = update
+    # Sólo la actualización: una revisión que no tapa nada pendiente.
+    plan["rev"] = max(revs) if revs else max_rev(settings, status)
     return plan
 
 
@@ -145,6 +210,8 @@ def describe_plan(plan: Mapping[str, Any]) -> str:
         parts.append(f"wifi×{len(plan['wifi'])}")
     if plan.get("reboot"):
         parts.append("reboot")
+    if plan.get("update"):
+        parts.append(f"update {plan['update']}")
     return ", ".join(parts)
 
 
@@ -209,6 +276,11 @@ def apply_report(
     if report.get("reboot") == "ok" and reboot is not None and reboot["rev"] <= rev:
         applied["reboot"] = max(applied.get("reboot", 0), reboot["rev"])
         errors.pop("reboot", None)
+
+    update = report.get("update")
+    if isinstance(update, str) and VERSION_RE.match(update):
+        new["update_tried"] = update
+        new["update_tried_at"] = now or utc_now()
 
     read_clawdin_settings(report.get("settings"), new)
     read_device_status(report.get("device"), new)
@@ -283,7 +355,8 @@ class SyncHandlers:
             signature = settings_signature(path)
             settings = await asyncio.to_thread(read_settings, path)
             status = await asyncio.to_thread(read_status, status_path())
-            plan = build_plan(settings, status)
+            offered = offered_firmware(ota_bin_dir(), status.get("board")) if status.get("board") else None
+            plan = build_plan(settings, status, offered)
             if plan is not None:
                 _log("info", f"device_sync: plan {plan['rev']} para {device_id} ({describe_plan(plan)})")
                 return _json(200, plan)

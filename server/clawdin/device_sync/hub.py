@@ -3,26 +3,30 @@
 * ``status_lock()``: un solo candado para leer y escribir status.json (el
   gancho y los pedidos del long-poll corren en el mismo loop de asyncio).
 * ``HUB``: despierta a los long-polls que esperan. Un cambio en settings.json
-  (lo guardó el Studio) despierta a todos; un hello del aparato (abrió el
+  (lo guardó el Studio) o en data/bin (eligió otra versión para el OTA)
+  despierta a todos; un hello del aparato (abrió el
   websocket de voz) suelta el suyo, para que la placa no tenga las dos
   conexiones abiertas a la vez.
 
 xiaozhi monta data/studio de sólo lectura y el Studio corre en otro
-contenedor: el cambio se ve mirando la fecha y el tamaño de settings.json cada
-``WATCH_SECONDS``, sólo mientras hay alguien esperando.
+contenedor: el cambio se ve mirando la fecha y el tamaño de settings.json (y
+la fecha de la carpeta data/bin) cada ``WATCH_SECONDS``, sólo mientras hay
+alguien esperando.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
-from typing import Callable, Dict, Optional, Set, Tuple
+from pathlib import Path
+from typing import Callable, Dict, Mapping, Optional, Set, Tuple
 
 from clawdin.studio_api.settings_store import settings_path
 
-__all__ = ["HUB", "Hub", "settings_signature", "status_lock"]
+__all__ = ["HUB", "Hub", "OTA_BIN_DIR_ENV", "ota_bin_dir", "settings_signature", "status_lock"]
 
 WATCH_SECONDS = 0.5
+OTA_BIN_DIR_ENV = "CLAWDIN_OTA_BIN_DIR"
 
 _LOCK: Optional[Tuple[asyncio.AbstractEventLoop, asyncio.Lock]] = None
 
@@ -34,6 +38,13 @@ def status_lock() -> asyncio.Lock:
     if _LOCK is None or _LOCK[0] is not loop:
         _LOCK = (loop, asyncio.Lock())
     return _LOCK[1]
+
+
+def ota_bin_dir(environ: Optional[Mapping[str, str]] = None) -> Path:
+    """data/bin de xiaozhi, donde el Studio deja la versión elegida (como ``core/api/ota_handler.py``)."""
+    env = os.environ if environ is None else environ
+    explicit = (env.get(OTA_BIN_DIR_ENV) or "").strip()
+    return Path(explicit) if explicit else Path.cwd() / "data" / "bin"
 
 
 def settings_signature(path: os.PathLike) -> Optional[Tuple[int, int]]:
@@ -49,9 +60,11 @@ class Hub:
         self,
         *,
         path: Callable[[], os.PathLike] = settings_path,
+        also: Optional[Callable[[], os.PathLike]] = None,
         watch_seconds: float = WATCH_SECONDS,
     ) -> None:
         self._path = path
+        self._also = also
         self._watch_seconds = watch_seconds
         self._waiters: Dict[str, Set[asyncio.Future]] = {}
         self._watcher: Optional[asyncio.Task] = None
@@ -99,14 +112,18 @@ class Hub:
         if self._watcher is None or self._watcher.done() or self._watcher.get_loop() is not loop:
             self._watcher = loop.create_task(self._watch())
 
+    def _signature(self):
+        # Un stat por archivo: microsegundos, no hace falta un hilo.
+        return settings_signature(self._path()), settings_signature(self._also()) if self._also else None
+
     async def _watch(self) -> None:
-        last = settings_signature(self._path())  # un stat: microsegundos, no hace falta un hilo
+        last = self._signature()
         while self.waiting():
             await asyncio.sleep(self._watch_seconds)
-            current = settings_signature(self._path())
+            current = self._signature()
             if current != last:
                 last = current
                 self.notify_all("changed")
 
 
-HUB = Hub()
+HUB = Hub(also=ota_bin_dir)
