@@ -154,6 +154,23 @@ def patch_cmake(text: str) -> tuple[str, str]:
     return text[:idx] + CMAKE_BRANCH + text[idx:], "agregada"
 
 
+# main's component needs esp_http_client for the Studio long-poll (sync/). It
+# can't go in clawdin.cmake: xiaozhi resets MAIN_PRIV_REQUIRES_EXTRA after the
+# board chain. Unconditional on purpose: scripts/build.py parses the
+# CONFIG_BOARD_TYPE_* conditions of this file.
+REQUIRES_ANCHOR = 'set(MAIN_PRIV_REQUIRES_EXTRA "")\n'
+REQUIRES_ADDITION = ("# Clawdin (install_into_xiaozhi.py): el long-poll del Studio (clawdin/sync).\n"
+                     "list(APPEND MAIN_PRIV_REQUIRES_EXTRA esp_http_client)\n")
+
+
+def patch_cmake_requires(text: str) -> tuple[str, str]:
+    if REQUIRES_ADDITION in text:
+        return text, "esp_http_client ya estaba"
+    if text.count(REQUIRES_ANCHOR) != 1:
+        raise RuntimeError("no encontre set(MAIN_PRIV_REQUIRES_EXTRA \"\") en main/CMakeLists.txt")
+    return text.replace(REQUIRES_ANCHOR, REQUIRES_ANCHOR + REQUIRES_ADDITION, 1), "esp_http_client agregado"
+
+
 def patch_kconfig(text: str) -> tuple[str, list[str]]:
     notes = []
     lines = text.splitlines(keepends=True)
@@ -253,6 +270,8 @@ def main() -> int:
     cmake, cmake_nl = read_text(cmake_path)
     cmake, cmake_note = patch_cmake(cmake)
     log(f"main/CMakeLists.txt: rama de Clawdin {cmake_note}")
+    cmake, requires_note = patch_cmake_requires(cmake)
+    log(f"main/CMakeLists.txt: {requires_note}")
 
     kconfig_path = os.path.join(main_dir, "Kconfig.projbuild")
     kconfig, kconfig_nl = read_text(kconfig_path)

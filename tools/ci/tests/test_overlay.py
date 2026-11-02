@@ -117,6 +117,14 @@ def test_nothing_else_is_added(tree):
     assert not unexpected, unexpected
 
 
+def test_main_component_requires_esp_http_client(tree):
+    """El long-poll del Studio (clawdin/sync) compila contra esp_http_client."""
+    cmake = (tree / "main" / "CMakeLists.txt").read_text(encoding="utf-8")
+    assert cmake.count("list(APPEND MAIN_PRIV_REQUIRES_EXTRA esp_http_client)") == 1
+    reset = cmake.index('set(MAIN_PRIV_REQUIRES_EXTRA "")')
+    assert reset < cmake.index("esp_http_client") < cmake.index("idf_component_register(")
+
+
 def test_project_version_is_clawdin(tree):
     lines = (tree / "CMakeLists.txt").read_text(encoding="utf-8").splitlines()
     assert [line.strip() for line in lines if "PROJECT_VER" in line] == [f'set(PROJECT_VER "{VERSION}")']
