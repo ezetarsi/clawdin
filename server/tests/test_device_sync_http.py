@@ -384,3 +384,13 @@ def test_the_routes_mount_on_a_real_aiohttp_app_with_the_real_auth(files, monkey
             return ok.status, bad.status
 
     assert run(go()) == (204, 401)
+
+
+def test_report_keeps_the_applied_value_not_the_brightness_mid_fade():
+    """La placa informa el brillo mientras todavía va del 10 al 100: vale el 100."""
+    settings = {"device": {"brightness": {"value": 100, "rev": 5}}}
+    report = {"rev": 5, "results": {"brightness": "ok"},
+              "device": {"screen": {"brightness": 10}}}
+    new = http_sync.apply_report(settings, {"brightness": 10}, report, now="2026-11-02T18:00:00Z")
+    assert new["brightness"] == 100
+    assert new["applied"]["brightness"] == 5

@@ -171,6 +171,7 @@ def apply_report(
     entries = device_entries(settings)
 
     results = report.get("results") if isinstance(report.get("results"), dict) else {}
+    confirmed: Dict[str, Any] = {}
     for key in SETTING_KEYS:
         result, entry = results.get(key), entries.get(key)
         if not isinstance(result, str) or entry is None or entry["rev"] > rev:
@@ -178,6 +179,7 @@ def apply_report(
         applied[key] = max(applied.get(key, 0), entry["rev"])
         if result == "ok":
             errors.pop(key, None)
+            confirmed[key] = entry["value"]
         else:
             errors[key] = f"Clawdin dijo que no: {_device_error(result)}"
 
@@ -210,6 +212,9 @@ def apply_report(
 
     read_clawdin_settings(report.get("settings"), new)
     read_device_status(report.get("device"), new)
+    # Lo que aplicó recién vale lo pedido: el brillo baja o sube de a poco
+    # (~0,5 s) y el informe sale antes, con el valor de la mitad del camino.
+    new.update(confirmed)
     stamp = now or utc_now()
     new["last_seen"] = stamp
     new["last_poll"] = stamp
