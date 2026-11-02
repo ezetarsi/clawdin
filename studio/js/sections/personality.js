@@ -6,9 +6,12 @@ import { badge, errorBox, errorText, icon, loadingBox, pageHeader } from '../ui.
 import {
   createDeviceController,
   pendingBadge,
+  refreshRegion,
   renderConnection,
   renderDeviceError,
   renderOldFirmware,
+  savedMessage,
+  watchDevice,
 } from './device-common.js';
 
 export const TONES = [
@@ -153,6 +156,15 @@ export function mount(root, ctx) {
     patch(body.querySelector('[data-region="connection-box"]'), html`${renderConnection(state.device)}${renderOldFirmware(state.device)}`);
     patch(body.querySelector(`[data-region="${name}"]`), CARDS[name](state));
   };
+  // Lo que cambió del aparato (en línea, ya aplicado): el aviso y las tarjetas del aparato.
+  const watcher = watchDevice(controller, {
+    signal: ctx.signal,
+    onChange: () => {
+      if (!alive()) return;
+      refreshRegion(body.querySelector('[data-region="connection-box"]'), html`${renderConnection(state.device)}${renderOldFirmware(state.device)}`);
+      for (const name of ['mode', 'night']) refreshRegion(body.querySelector(`[data-region="${name}"]`), CARDS[name](state));
+    },
+  });
 
   const offSubmit = on(root, 'submit', 'form[data-form]', async (event, form) => {
     event.preventDefault();
@@ -168,7 +180,8 @@ export function mount(root, ctx) {
         ctx.toast('Listo: Clawdin habla así desde su próxima respuesta.', { kind: 'ok' });
       } else {
         await controller.save(key, () => ctx.api.saveDevice(changes));
-        ctx.toast('Guardado. Se aplica la próxima vez que Clawdin se conecte.', { kind: 'ok' });
+        ctx.toast(savedMessage(state.device), { kind: 'ok' });
+        watcher.kick();
       }
     } catch (err) {
       ctx.toast(`No pude guardar. ${errorText(err)}`, { kind: 'error' });
@@ -183,7 +196,10 @@ export function mount(root, ctx) {
   });
 
   renderAll();
-  controller.load().then(renderAll);
+  controller.load().then(() => {
+    renderAll();
+    watcher.schedule();
+  });
   return () => {
     offSubmit();
     offClick();

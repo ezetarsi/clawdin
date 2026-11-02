@@ -1,11 +1,12 @@
 """Los ajustes del aparato desde el Studio: lo que se pide y lo que el aparato contó.
 
-El Studio no le habla al aparato en vivo (no está siempre conectado). Guarda lo
-pedido en ``settings.json`` y xiaozhi-server lo aplica la próxima vez que
-Clawdin se conecta (ver ``clawdin/device_sync``). Este módulo:
+El Studio no le habla al aparato directamente. Guarda lo pedido en
+``settings.json`` y xiaozhi-server se lo pasa (ver ``clawdin/device_sync``):
+al toque si la placa está en línea y libre (su long-poll lo ve en menos de un
+segundo), o la próxima vez que Clawdin se conecta. Este módulo:
 
 * ``view()``: el estado para la página, armado con ``status.json`` (lo que contó
-  el aparato) y lo pendiente. Nunca incluye contraseñas.
+  el aparato, si está en línea) y lo pendiente. Nunca incluye contraseñas.
 * ``update()``, ``reboot()``, ``wifi()``: guardan lo pedido, con una revisión nueva.
 * ``reconcile()``: borra de ``settings.json`` las redes que el aparato ya tomó
   (con su contraseña). Lo llama cada pedido de /api/device y un ciclo cada
@@ -18,9 +19,10 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from datetime import datetime
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 from clawdin.device_sync.state import (
     DEVICE_KEYS,
@@ -42,9 +44,12 @@ from clawdin.device_sync.state import (
 
 from .settings_store import SettingsError, SettingsStore
 
-__all__ = ["DeviceStore", "RECONCILE_SECONDS", "MAX_PENDING_WIFI"]
+__all__ = ["DeviceStore", "MAX_PENDING_WIFI", "ONLINE_SECONDS", "RECONCILE_SECONDS"]
 
 RECONCILE_SECONDS = 15.0
+# La placa pregunta cada ~25 s mientras está libre (el long-poll de device_sync/http_sync.py):
+# si preguntó hace menos que esto, está en línea y lo pedido llega al toque.
+ONLINE_SECONDS = 40.0
 MAX_PENDING_WIFI = 10  # el aparato guarda hasta 10 redes (SsidManager de esp-wifi-connect)
 
 LABELS = {
@@ -85,7 +90,10 @@ class DeviceStore:
         battery = status.get("battery") if isinstance(status.get("battery"), Mapping) else None
         errors = status.get("errors") if isinstance(status.get("errors"), Mapping) else {}
         offset = status.get("timezone_offset")
+        last_poll = status.get("last_poll") if isinstance(status.get("last_poll"), str) else None
         return {
+            "online": self._recent(last_poll),
+            "last_poll": last_poll,
             "last_seen": status.get("last_seen") if isinstance(status.get("last_seen"), str) else None,
             "device_id": status.get("device_id") if isinstance(status.get("device_id"), str) else None,
             "firmware_version": status.get("firmware_version") if isinstance(status.get("firmware_version"), str) else None,
@@ -105,6 +113,15 @@ class DeviceStore:
             },
             "limits": {"ssid_bytes": MAX_SSID_BYTES, "password_min": MIN_PASSWORD, "password_max": MAX_PASSWORD},
         }
+
+    def _recent(self, stamp: Optional[str]) -> bool:
+        if not stamp:
+            return False
+        try:
+            when = datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return False
+        return -5.0 <= self._clock() - when <= ONLINE_SECONDS
 
     # ------------------------------------------------------------------ escritura
     def _next_rev(self, data: Mapping[str, Any]) -> int:

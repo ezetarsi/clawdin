@@ -10,6 +10,9 @@ aparato esté listo (el server pide la lista de herramientas ~1 s después del
 hello), aplica lo pendiente con ``sync.sync_device`` y guarda cómo quedó. Si
 había un reinicio pendiente, lo pide al final, después de guardar.
 
+Además suelta el long-poll que la placa pudiera tener abierto (http_sync.py):
+mientras habla, la placa no tiene que tener las dos conexiones.
+
 Las herramientas se llaman con un JSON-RPC propio por el websocket, no con
 ``send_mcp_message`` de upstream: ese escribe el mensaje entero en el log
 (nivel debug) y acá puede ir la contraseña de una red WiFi.
@@ -27,6 +30,7 @@ from typing import Any, Dict, Optional
 
 from clawdin.studio_api.settings_store import read_settings, settings_path
 
+from .hub import HUB, status_lock
 from .state import read_status, status_path, write_status
 from .sync import TOOLS, sync_device, utc_now
 
@@ -39,7 +43,6 @@ STUDIO_DEVICE_ENV = "STUDIO_VOICE_DEVICE_ID"
 STUDIO_DEVICE_DEFAULT = "02:00:00:c1:a7:d1"
 
 _py_logger = logging.getLogger(TAG)
-_LOCK: Optional[asyncio.Lock] = None
 _BACKGROUND: set = set()
 
 
@@ -123,12 +126,9 @@ async def wait_for_mcp(conn: Any, timeout: float = READY_TIMEOUT_S, poll: float 
 
 
 async def run_sync(conn: Any, *, ready_timeout: float = READY_TIMEOUT_S, poll: float = READY_POLL_S) -> None:
-    global _LOCK
-    if _LOCK is None:
-        _LOCK = asyncio.Lock()
     target = status_path()
     device_id = device_id_of(conn)
-    async with _LOCK:
+    async with status_lock():
         # Primero la hora de conexión: aunque el MCP no llegue a estar listo, el Studio la ve.
         previous = await asyncio.to_thread(read_status, target)
         seen = {**previous, "last_seen": utc_now(), "device_id": device_id}
@@ -168,6 +168,7 @@ def on_device_hello(conn: Any) -> None:
     try:
         if not is_clawdin(conn):
             return
+        HUB.release(device_id_of(conn))
         task = asyncio.get_running_loop().create_task(_guarded(conn))
         _BACKGROUND.add(task)
         task.add_done_callback(_BACKGROUND.discard)

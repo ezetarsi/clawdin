@@ -3,7 +3,7 @@
     python install_into_xiaozhi.py <xiaozhi-esp32 checkout> [--dry-run]
 
 What it does (idempotent, safe to run again after updating Clawdin):
-  1. firmware/clawdin/{director,render,display,drivers,ble,relay,game,cmake} -> main/clawdin/
+  1. firmware/clawdin/{director,render,display,drivers,ble,relay,game,sync,cmake} -> main/clawdin/
   2. firmware/face/{include,src}                             -> main/clawdin_face/
   3. firmware/clawdin/boards/clawdin-amoled-1.75             -> main/boards/clawdin-amoled-1.75/
      the same files + boards/clawdin-amoled-1.75c/*           -> main/boards/clawdin-amoled-1.75c/
@@ -233,7 +233,7 @@ def main() -> int:
         return 2
 
     log("Copiando archivos:")
-    for sub in ("director", "render", "display", "drivers", "ble", "relay", "game", "cmake"):
+    for sub in ("director", "render", "display", "drivers", "ble", "relay", "game", "sync", "cmake"):
         copy_tree(os.path.join(CLAWDIN, sub), os.path.join(main_dir, "clawdin", sub), args.dry_run)
     for sub in ("include", "src"):
         copy_tree(os.path.join(FACE, sub), os.path.join(main_dir, "clawdin_face", sub), args.dry_run)

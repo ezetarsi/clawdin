@@ -11,7 +11,8 @@ del archivo, relativa a la carpeta desde donde corre ``app.py``:
 Este script copia ahí los cuatro puentes de Clawdin (archivos chiquitos que
 importan el paquete ``clawdin``) y aplica dos parches: el de los intents en
 ``core/handle/intentHandler.py`` y el de los ajustes del Studio al aparato
-(``clawdin.device_sync``) en ``core/handle/helloHandle.py``. Es idempotente.
+(``clawdin.device_sync``) en ``core/handle/helloHandle.py`` y ``core/http_server.py``.
+Es idempotente.
 
 Uso:
 
@@ -125,7 +126,7 @@ def check(server_dir: Path) -> list[str]:
         problems.append(f"intents: core/handle/intentHandler.py {output or 'sin parchear'}")
     code, output = _hello_patch_main([str(server_dir), "--check"])
     if code != 0:
-        problems.append(f"device_sync: core/handle/helloHandle.py {output or 'sin parchear'}")
+        problems.append(f"device_sync: helloHandle.py / http_server.py {output or 'sin parchear'}")
     return problems
 
 

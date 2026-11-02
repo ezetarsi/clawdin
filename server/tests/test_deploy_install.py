@@ -49,6 +49,9 @@ def test_install_copies_the_bridges_and_patches_intents(tree, capsys):
     hello = (tree / "core" / "handle" / "helloHandle.py").read_text(encoding="utf-8")
     assert "# >>> clawdin-device-sync" in hello and "on_device_hello(conn)" in hello
     compile(hello, "helloHandle.py", "exec")
+    http = (tree / "core" / "http_server.py").read_text(encoding="utf-8")
+    assert "# >>> clawdin-device-sync" in http and "add_sync_routes(app, self.config)" in http
+    compile(http, "http_server.py", "exec")
     assert run([tree, "--check"]) == 0
     assert "Clawdin instalado." in capsys.readouterr().out
 

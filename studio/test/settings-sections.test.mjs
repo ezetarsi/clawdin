@@ -6,7 +6,20 @@ import { test } from 'node:test';
 
 import { createApi, normalizeDevice } from '../js/api.js';
 import { SECTIONS } from '../js/app.js';
-import { createDeviceController, formatUtcOffset, renderConnection, timeAgo } from '../js/sections/device-common.js';
+import {
+  APPLIES_LATER,
+  APPLYING,
+  createDeviceController,
+  deviceKey,
+  formatUtcOffset,
+  REFRESH_FAST_MS,
+  REFRESH_SLOW_MS,
+  refreshDelay,
+  renderConnection,
+  savedMessage,
+  timeAgo,
+  watchDevice,
+} from '../js/sections/device-common.js';
 import { batteryText, changedLevels, renderDevice } from '../js/sections/device.js';
 import { describeNight, readForm, renderPersonality } from '../js/sections/personality.js';
 import { networkRows, renderWifi, validateNetwork } from '../js/sections/wifi.js';
@@ -273,4 +286,75 @@ test('wifi: el formulario controla lo mismo que el servidor', () => {
   assert.match(validateNetwork('Casa', 'x'.repeat(65)), /entre 8 y 64/);
   assert.match(validateNetwork('Casa', 'contraseña1'), /acentos/);
   assert.equal(validateNetwork('Casa', 'secreto-123'), null);
+});
+
+// ---------------------------------------------------------------- en línea (long-poll)
+
+const ONLINE = { ...DEVICE, online: true, last_poll: '2026-11-02T11:59:50Z' };
+
+test('en línea: el aviso dice que llega al toque y lo pendiente llegando', () => {
+  const device = normalizeDevice(ONLINE);
+  assert.equal(device.online, true);
+  assert.equal(normalizeDevice(DEVICE).online, false);
+  assert.equal(normalizeDevice({ ...DEVICE, online: 'sí' }).online, false);
+  const notice = String(renderConnection(device, NOW));
+  assert.match(notice, /notice-ok/);
+  assert.match(notice, /en línea/);
+  assert.match(notice, /al toque/);
+  assert.doesNotMatch(notice, /próxima vez/);
+  const page = String(renderPersonality(ready({ device }), NOW));
+  assert.ok(page.includes(APPLYING));
+  assert.ok(!page.includes(APPLIES_LATER));
+  const wifi = String(renderWifi(ready({ device }), NOW));
+  assert.match(wifi, /Nueva · llegando a clawdin…/);
+  assert.match(wifi, /Borrándose…/);
+  const reboot = String(renderDevice(ready({ device: normalizeDevice({ ...ONLINE, pending: ['reboot'] }) }), NOW));
+  assert.match(reboot, /se reinicia en unos segundos/);
+  assert.match(savedMessage(device), /en unos segundos/);
+  assert.match(savedMessage(normalizeDevice(DEVICE)), /próxima vez que Clawdin se conecte/);
+});
+
+test('se vuelve a preguntar rápido sólo mientras algo está llegando a un Clawdin en línea', () => {
+  assert.equal(refreshDelay(normalizeDevice(ONLINE)), REFRESH_FAST_MS);
+  assert.equal(refreshDelay(normalizeDevice({ ...ONLINE, pending: [] })), REFRESH_SLOW_MS);
+  assert.equal(refreshDelay(normalizeDevice(DEVICE)), REFRESH_SLOW_MS, 'apagado: no hay apuro');
+  // La hora de la última pregunta sola no cuenta como cambio.
+  assert.equal(deviceKey(normalizeDevice(ONLINE)), deviceKey(normalizeDevice({ ...ONLINE, last_poll: '2026-11-02T12:00:10Z' })));
+  assert.notEqual(deviceKey(normalizeDevice(ONLINE)), deviceKey(normalizeDevice({ ...ONLINE, pending: [] })));
+});
+
+test('watchDevice: ve que se aplicó, avisa una vez y se corta al salir de la sección', async () => {
+  const answers = [ONLINE, ONLINE, { ...ONLINE, pending: [], reported: { ...ONLINE.reported, volume: 30 } }];
+  let calls = 0;
+  const { api } = setup({ 'GET /api/device': () => json(answers[Math.min(calls++, answers.length - 1)]) });
+  const controller = createDeviceController(api);
+  await controller.load();
+  const timers = [];
+  const setTimer = (fn, ms) => {
+    timers.push({ fn, ms });
+    return timers.length;
+  };
+  const changes = [];
+  const abort = new AbortController();
+  const watcher = watchDevice(controller, { signal: abort.signal, onChange: (d) => changes.push(d), setTimer, clearTimer: () => {} });
+  watcher.schedule();
+  assert.equal(timers.at(-1).ms, REFRESH_FAST_MS);
+  await timers.at(-1).fn(); // igual: no avisa
+  assert.equal(changes.length, 0);
+  await timers.at(-1).fn(); // se aplicó
+  assert.equal(changes.length, 1);
+  assert.deepEqual(changes[0].pending, []);
+  assert.equal(timers.at(-1).ms, REFRESH_SLOW_MS, 'ya no hay apuro');
+  const before = timers.length;
+  abort.abort();
+  await timers.at(-1).fn();
+  assert.equal(timers.length, before, 'cortado: no programa más');
+});
+
+test('refresh no pisa un guardado en curso', async () => {
+  const { api } = setup({ 'GET /api/device': () => json(ONLINE) });
+  const controller = createDeviceController(api);
+  await controller.load();
+  controller.state.saving = 'save-levels';
+  assert.equal(await controller.refresh(), false);
 });

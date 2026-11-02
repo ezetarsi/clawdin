@@ -15,8 +15,10 @@
 // Hablar: /api/voice/ticket y /api/voice/ws son de mentira (tools/dev_voice.mjs):
 // contestan con textos (stt, llm, tts) y sin audio.
 //
-// /api/device es de mentira también: un Clawdin que se conectó hace 20 minutos.
-// Lo que se pide queda pendiente para siempre (acá nunca se conecta).
+// /api/device es de mentira también: un Clawdin en línea (DEV_DEVICE_ONLINE=0
+// para uno que se conectó hace 20 minutos). En línea, lo pedido se "aplica" a
+// los 2 s, como si la placa lo hubiera tomado por el long-poll; apagado, queda
+// pendiente para siempre.
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -86,6 +88,8 @@ const VOICES = [
 const store = {
   settings: { voice_preset: 'timido_tomas', personality: { tone: 'normal', talk: 'normal' }, device_name: 'Clawdin' },
   device: {
+    online: process.env.DEV_DEVICE_ONLINE !== '0',
+    last_poll: null,
     last_seen: new Date(Date.now() - 20 * 60_000).toISOString(),
     device_id: 'aa:bb:cc:dd:ee:ff',
     firmware_version: '0.1.0',
@@ -179,6 +183,24 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const voice = createDevVoice({ authorized, log: (line) => console.log(line) });
 
 let nextRev = 1;
+let applyTimer = null;
+
+// La placa en línea toma lo pendiente en un par de segundos.
+function applySoon() {
+  const device = store.device;
+  if (!device.online) return;
+  clearTimeout(applyTimer);
+  applyTimer = setTimeout(() => {
+    for (const key of device.pending) if (key in device.reported) device.reported[key] = device.settings[key];
+    for (const op of device.wifi.pending) {
+      const saved = device.wifi.saved.filter((ssid) => ssid !== op.ssid);
+      device.wifi.saved = op.op === 'add' ? [...saved, op.ssid] : saved;
+    }
+    device.pending = [];
+    device.wifi.pending = [];
+    device.last_seen = new Date().toISOString();
+  }, 2000);
+}
 
 async function deviceApi(req, res, path) {
   const device = store.device;
@@ -186,6 +208,7 @@ async function deviceApi(req, res, path) {
   if (body === undefined) return sendJson(res, 400, { error: 'El cuerpo no es un JSON válido.' });
   const pend = (key) => {
     if (!device.pending.includes(key)) device.pending.push(key);
+    applySoon();
   };
   if (path === '/api/device' && req.method === 'GET') return sendJson(res, 200, device);
   if (path === '/api/device' && req.method === 'PUT') {
@@ -208,6 +231,7 @@ async function deviceApi(req, res, path) {
       if (!body.ssid) return sendJson(res, 400, { error: 'Falta el nombre de la red.' });
       // La contraseña no se guarda ni se devuelve (como la API de verdad).
       device.wifi.pending = [...ops.filter((op) => op.ssid !== body.ssid), { id: nextRev++, op: body.op, ssid: body.ssid }];
+      applySoon();
     } else return sendJson(res, 400, { error: 'op tiene que ser add, remove o cancel.' });
     return sendJson(res, 200, device);
   }

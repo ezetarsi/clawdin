@@ -6,6 +6,7 @@
 #     wss://<dominio>/xiaozhi/v1/                   -> xiaozhi:8000 (websocket de voz; Caddy lo proxea solo)
 #     https://<dominio>/xiaozhi/ota/                -> xiaozhi:8003 (URL del websocket, hora y si hay firmware nuevo)
 #     https://<dominio>/xiaozhi/ota/download/*.bin  -> xiaozhi:8003 (la descarga del OTA)
+#     https://<dominio>/xiaozhi/clawdin/sync        -> xiaozhi:8003 (long-poll de la placa: lo del Studio al toque)
 #     https://<dominio>/                            -> studio:8080 (Clawdin Studio: la página, /api y /files)
 #   /mcp/ (la visión de xiaozhi; Clawdin no tiene cámara): 404.
 #
@@ -59,6 +60,8 @@
 
 			reverse_proxy /xiaozhi/v1* xiaozhi:8000
 			reverse_proxy /xiaozhi/ota* xiaozhi:8003
+			# El long-poll de la placa (cambios del Studio al toque mientras está en línea).
+			reverse_proxy /xiaozhi/clawdin/* xiaozhi:8003
 
 			respond 404
 		}

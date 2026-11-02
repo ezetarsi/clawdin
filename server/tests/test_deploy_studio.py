@@ -174,6 +174,11 @@ def test_caddy_routes_everything_through_one_domain():
     order = [line.strip() for line in device.splitlines() if line.strip() and not line.strip().startswith("#")]
     assert order.index("respond @desconocido 404") < order.index(f"reverse_proxy /xiaozhi/v1* xiaozhi:{ws_port}")
     assert order.index("respond @desconocido 404") < order.index(f"reverse_proxy /xiaozhi/ota* xiaozhi:{http_port}")
+    # El long-poll de la placa (device_sync/http_sync.py) va al HTTP de xiaozhi, también filtrado.
+    from clawdin.device_sync.http_sync import PATH as SYNC_PATH
+
+    sync_route = f"reverse_proxy {SYNC_PATH.rsplit('/', 1)[0]}/* xiaozhi:{http_port}"
+    assert order.index("respond @desconocido 404") < order.index(sync_route)
     assert order[-2] == "respond 404"
 
     # 3. y 4. La visión no se usa; todo lo demás es el Studio.

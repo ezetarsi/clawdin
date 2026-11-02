@@ -1,15 +1,34 @@
 // Lo que comparten Personalidad y horarios, Dispositivo y Redes WiFi.
 //
-// El Studio no le habla a Clawdin en vivo: Clawdin se conecta al servidor sólo
-// cuando lo despertás, y un ratito. Lo que se cambia acá queda guardado en el
-// servidor y se aplica la próxima vez que se conecte; lo que se muestra del
-// aparato es lo que contó esa última vez (ver server/clawdin/device_sync).
+// Lo que se cambia acá queda guardado en el servidor, que se lo pasa a Clawdin
+// (ver server/clawdin/device_sync): al toque si está en línea (mientras está
+// libre le pregunta al servidor cada ~25 s y el servidor le contesta apenas
+// guardás), o la próxima vez que se conecte si está apagado o sin WiFi. Lo que
+// se muestra del aparato es lo que contó la última vez. Mientras la página
+// está abierta, se vuelve a preguntar solo (watchDevice).
 
-import { html } from '../dom.js';
+import { html, patch } from '../dom.js';
 import { formatDate } from '../format.js';
 import { badge } from '../ui.js';
 
 export const APPLIES_LATER = 'Se aplica cuando se conecte';
+export const APPLYING = 'Llegando a Clawdin…';
+
+/** Cada cuánto se vuelve a preguntar: rápido mientras algo está llegando a un Clawdin en línea. */
+export const REFRESH_FAST_MS = 2500;
+export const REFRESH_SLOW_MS = 10_000;
+
+/** El cartel de lo pendiente: llega al toque (en línea) o espera a que se conecte. */
+export function pendingText(device) {
+  return device?.online ? APPLYING : APPLIES_LATER;
+}
+
+/** El aviso después de guardar algo del aparato. */
+export function savedMessage(device) {
+  return device?.online
+    ? 'Guardado: le llega a Clawdin en unos segundos.'
+    : 'Guardado. Se aplica la próxima vez que Clawdin se conecte.';
+}
 
 /** "hace 5 minutos", "hace 2 horas", "ayer"... o la fecha, si pasó más de una semana. */
 export function timeAgo(value, now = Date.now()) {
@@ -41,6 +60,12 @@ export function formatUtcOffset(hours) {
 
 /** El aviso de arriba de cada sección: cuándo se aplica y cuándo se conectó por última vez. */
 export function renderConnection(device, now = Date.now()) {
+  if (device?.online) {
+    return html`<div class="notice notice-ok" data-region="connection">
+      <p><strong>Clawdin está en línea</strong>: lo que cambies acá le llega al toque, en unos segundos.
+      <span class="muted">Si justo le estás hablando, le llega cuando termina.</span></p>
+    </div>`;
+  }
   if (!device?.last_seen) {
     return html`<div class="notice notice-warn" data-region="connection">
       <p><strong>Clawdin todavía no se conectó a este servidor.</strong> Lo que cambies acá queda guardado y se aplica la primera vez que se conecte: despertalo diciéndole «Hola Clawdin» o con el botón BOOT.</p>
@@ -53,7 +78,7 @@ export function renderConnection(device, now = Date.now()) {
 }
 
 export function pendingBadge(device, key) {
-  return device?.pending?.includes(key) ? badge(APPLIES_LATER, 'accent') : '';
+  return device?.pending?.includes(key) ? badge(pendingText(device), 'accent') : '';
 }
 
 /** El problema que hubo la última vez que se quiso aplicar algo (lo anota el servidor). */
@@ -110,6 +135,16 @@ export function createDeviceController(api, { withSettings = false } = {}) {
       }
     },
 
+    /** Vuelve a pedir el estado del aparato. true si cambió algo que se muestra. */
+    async refresh() {
+      if (state.status !== 'ready' || state.saving) return false;
+      const device = await api.getDevice();
+      if (state.saving) return false; // llegó un guardado mientras tanto: manda ese
+      const changed = deviceKey(device) !== deviceKey(state.device);
+      state.device = device;
+      return changed;
+    },
+
     /** Guarda ajustes del Studio (settings.json) mandando el objeto entero, como la página de Voz. */
     async saveSettings(what, changes) {
       if (state.saving) return false;
@@ -124,4 +159,63 @@ export function createDeviceController(api, { withSettings = false } = {}) {
       }
     },
   };
+}
+
+/** Lo que se muestra del aparato, para saber si vale la pena volver a dibujar. */
+export function deviceKey(device) {
+  if (!device) return '';
+  const { last_seen: lastSeen, last_poll: lastPoll, ...rest } = device;
+  return JSON.stringify(rest);
+}
+
+/** Cuánto esperar hasta la próxima pregunta. */
+export function refreshDelay(device) {
+  return device?.online && device.pending?.length ? REFRESH_FAST_MS : REFRESH_SLOW_MS;
+}
+
+/**
+ * Mientras la sección está abierta, vuelve a pedir el estado del aparato y
+ * llama a onChange(device) si cambió algo: así se ve que pasó a estar en
+ * línea y que lo pendiente ya se aplicó. Se corta con `signal`.
+ */
+export function watchDevice(controller, { signal, onChange, setTimer = setTimeout, clearTimer = clearTimeout }) {
+  let timer = null;
+  const tick = async () => {
+    timer = null;
+    if (signal.aborted) return;
+    try {
+      if (await controller.refresh()) onChange(controller.state.device);
+    } catch {
+      // sin red un rato: se prueba en la próxima vuelta
+    }
+    schedule();
+  };
+  const schedule = () => {
+    if (signal.aborted) return;
+    timer = setTimer(tick, refreshDelay(controller.state.device));
+  };
+  signal.addEventListener('abort', () => timer !== null && clearTimer(timer), { once: true });
+  // kick(): después de guardar, para no esperar la vuelta lenta.
+  const kick = () => {
+    if (timer !== null) clearTimer(timer);
+    schedule();
+  };
+  return { schedule, kick };
+}
+
+const lastDrawn = new WeakMap();
+
+/**
+ * Para las vueltas de watchDevice: vuelve a dibujar una tarjeta sólo si cambió
+ * lo que muestra y nadie está escribiendo adentro (no pisa un cambio sin guardar).
+ */
+export function refreshRegion(region, content) {
+  if (!region) return false;
+  const text = String(content);
+  if (lastDrawn.get(region) === text) return false;
+  const active = region.ownerDocument?.activeElement;
+  if (active && region.contains(active) && active !== region.ownerDocument.body) return false;
+  patch(region, content);
+  lastDrawn.set(region, text);
+  return true;
 }

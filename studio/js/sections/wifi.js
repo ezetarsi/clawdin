@@ -6,7 +6,15 @@
 
 import { attr, html, on, patch } from '../dom.js';
 import { badge, confirmDialog, errorBox, errorText, loadingBox, pageHeader } from '../ui.js';
-import { APPLIES_LATER, createDeviceController, renderConnection, renderDeviceError, renderOldFirmware } from './device-common.js';
+import {
+  createDeviceController,
+  pendingText,
+  refreshRegion,
+  renderConnection,
+  renderDeviceError,
+  renderOldFirmware,
+  watchDevice,
+} from './device-common.js';
 
 export const MAX_SAVED = 10; // SsidManager de esp-wifi-connect guarda hasta 10
 
@@ -45,9 +53,10 @@ export function networkRows(device) {
 
 function renderRow(row, state, index) {
   const headingId = `red-${index}`;
+  const when = pendingText(state.device).toLowerCase();
   let status = '';
-  if (row.pending?.op === 'add') status = badge(row.saved ? `Contraseña nueva · ${APPLIES_LATER.toLowerCase()}` : `Nueva · ${APPLIES_LATER.toLowerCase()}`, 'accent');
-  else if (row.pending?.op === 'remove') status = badge('Se borra cuando se conecte', 'error');
+  if (row.pending?.op === 'add') status = badge(row.saved ? `Contraseña nueva · ${when}` : `Nueva · ${when}`, 'accent');
+  else if (row.pending?.op === 'remove') status = badge(state.device.online ? 'Borrándose…' : 'Se borra cuando se conecte', 'error');
   return html`<div class="status-row">
     <dt id="${headingId}">${row.ssid}</dt>
     <dd>
@@ -128,10 +137,19 @@ export function mount(root, ctx) {
     patch(body.querySelector('[data-region="connection-box"]'), html`${renderConnection(state.device)}${renderOldFirmware(state.device)}`);
     patch(body.querySelector('[data-region="networks"]'), renderNetworksCard(state));
   };
+  const watcher = watchDevice(controller, {
+    signal: ctx.signal,
+    onChange: () => {
+      if (!alive()) return;
+      refreshRegion(body.querySelector('[data-region="connection-box"]'), html`${renderConnection(state.device)}${renderOldFirmware(state.device)}`);
+      refreshRegion(body.querySelector('[data-region="networks"]'), renderNetworksCard(state));
+    },
+  });
   const change = async (what, request, okMessage) => {
     try {
       await controller.save(what, () => ctx.api.changeWifi(request));
       ctx.toast(okMessage, { kind: 'ok' });
+      watcher.kick();
       return true;
     } catch (err) {
       ctx.toast(`No pude guardarlo. ${errorText(err)}`, { kind: 'error' });
@@ -160,7 +178,8 @@ export function mount(root, ctx) {
     const button = form.querySelector('[type="submit"]');
     button.disabled = true;
     button.textContent = 'Guardando…';
-    const ok = await change('add', { op: 'add', ssid, password }, `Anotada ${ssid}: Clawdin la guarda la próxima vez que se conecte.`);
+    const when = state.device.online ? 'en unos segundos' : 'la próxima vez que se conecte';
+    const ok = await change('add', { op: 'add', ssid, password }, `Anotada ${ssid}: Clawdin la guarda ${when}.`);
     // La contraseña no queda en la página, salió bien o mal.
     passwordInput.value = '';
     if (ok) ssidInput.value = '';
@@ -181,17 +200,21 @@ export function mount(root, ctx) {
         title: `¿Borrar ${ssid}?`,
         body: inUse
           ? html`<p>Es la red que está usando ahora. Sigue conectado hasta que se reinicie; después necesita otra red guardada o vas a tener que configurarlo de nuevo.</p>`
-          : html`<p>Clawdin se olvida de esta red la próxima vez que se conecte.</p>`,
+          : html`<p>Clawdin se olvida de esta red ${state.device.online ? 'en unos segundos' : 'la próxima vez que se conecte'}.</p>`,
         confirmLabel: 'Borrar',
       });
-      if (ok) await change('remove', { op: 'remove', ssid }, `Listo: se olvida de ${ssid} la próxima vez que se conecte.`);
+      const when = state.device.online ? 'en unos segundos' : 'la próxima vez que se conecte';
+      if (ok) await change('remove', { op: 'remove', ssid }, `Listo: se olvida de ${ssid} ${when}.`);
     } else if (action === 'cancel') {
       await change('cancel', { op: 'cancel', id: Number(el.dataset.id) }, 'Cancelado.');
     }
   });
 
   renderAll();
-  controller.load().then(renderAll);
+  controller.load().then(() => {
+    renderAll();
+    watcher.schedule();
+  });
   return () => {
     offSubmit();
     offClick();
