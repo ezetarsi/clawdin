@@ -60,7 +60,8 @@ navegador (Hablar) ──wss /api/voice/ws──▶ Caddy ─▶ studio:8080 ─
 | `clawdin_robot` | `server/clawdin/tts` | Texto → voz de robotito (Edge es-AR + efecto). |
 | `deploy` | `server/clawdin/deploy`, `deploy/` | Instala los puentes en el server, arma la config desde el `.env`, TLS, el Studio como otro servicio. |
 | Clawdin Studio (página) | `studio/` | La web que usás desde Chrome o Edge: instalar por USB (Web Serial + esptool-js), consola serie (y mandarle a la placa la línea del relay), subir versiones y elegir la del OTA, elegir la voz, charlar (Hablar). Valida los builds antes de subirlos. |
-| Clawdin Studio (API) | `server/clawdin/studio_api` | Token, versiones de firmware (validación de las imágenes de ESP-IDF), qué versión se ofrece por OTA (`data/bin`), la voz activa (`settings.json`) y las muestras. Sirve también la página. |
+| Clawdin Studio (API) | `server/clawdin/studio_api` | Token, versiones de firmware (validación de las imágenes de ESP-IDF), qué versión se ofrece por OTA (`data/bin`), la voz y la personalidad (`settings.json`), lo pedido para el aparato y las muestras. Sirve también la página. |
+| Ajustes del aparato | `server/clawdin/device_sync` | Dentro de xiaozhi-server: cuando Clawdin se conecta, aplica lo pedido en el Studio con sus herramientas MCP y anota cómo quedó (`data/device/status.json`). |
 | Hablar (puente de voz) | `server/clawdin/studio_api/voice_bridge.py`, `studio/js/talk.js` | Tickets de un solo uso y el puente entre el WebSocket del navegador y xiaozhi por la red interna; en la página, el audio (Opus por WebCodecs), los estados y la carita. Ver [hablar.md](hablar.md). |
 | Capa BLE | `firmware/clawdin/ble`, `tools/ble` | El protocolo Hardware Buddy de Claude Desktop por NimBLE, con Secure Connections y la clave en la pantalla; vuelve a revisar cada decisión antes de mandarla. Ver [ble.md](ble.md). |
 | Relay de Claude Code | `tools/relay`, `firmware/clawdin/relay` | Lejos de la compu: los permisos de Claude Code por un broker MQTT con TLS y HMAC, por el mismo camino de permisos del director; los destructivos y lo que no se decide en 30 s vuelven a la compu. Ver [relay.md](relay.md). |
@@ -220,6 +221,16 @@ navegador ──HTTPS──▶ Caddy ──▶ studio:8080 (python -m clawdin.st
 - `/files` va sin token porque `<audio>` y ESP Web Tools no mandan encabezados; sólo sirve `firmware/<versión>/<clave>/{merged.bin, app.bin, manifest.json}` y `voices/<voz>.mp3`. La clave son 32 caracteres del sha256 de la app y sólo sale de `/api/firmware/versions`: los binarios no se pueden adivinar recorriendo versiones. `version.json` (changelog y commits del repo privado) no se sirve.
 - La página lleva una `Content-Security-Policy` estricta: scripts propios (esptool-js va copiado en `studio/vendor`, con el SHA-256 fijado en un test) y, de afuera, sólo la carpeta de ESP Web Tools 10.4.0 en unpkg (el plan B, que se carga sólo si alguien lo pide). La página tiene el token: un script de un CDN podría leerlo y publicar firmware. La carita (`/face/`) es lo único que se puede mostrar en un iframe, y sólo dentro del Studio.
 - **La voz:** `PUT /api/settings {"voice_preset": "chiquitin_tomas"}` escribe `settings.json` de forma atómica. El TTS (`clawdin_robot`) lo lee antes de cada frase: el cambio vale desde la frase siguiente, también en una charla abierta. Le gana a `CLAWDIN_TTS_PRESET`; si el archivo está roto, sigue con la voz de la config.
+- **La personalidad:** `PUT /api/settings {"personality": {"tone": "tierno", "talk": "poco"}}`. El LLM la lee de `settings.json` en cada respuesta y agrega un bloque cortito antes de `<contexto>` (en la parte que se cachea); con "habla mucho" sube `max_tokens` a 320. "Como siempre" no agrega nada.
+- **El aparato (Personalidad y horarios, Dispositivo, Redes WiFi):** Clawdin no está siempre conectado, así que el Studio no le habla en vivo. Guarda lo pedido en `settings.json` (`device` y `wifi_ops`, cada cambio con una revisión) y, cuando Clawdin se conecta, el gancho de `helloHandle.py` (`clawdin.device_sync`, lo instala `install_into_server`) espera su MCP, aplica lo pendiente (volumen, brillo, modo, horario de noche, redes y, al final, el reinicio), lee cómo quedó y escribe `data/device/status.json` (volumen `device-state`). El Studio lo lee para mostrar el estado y lo pendiente, y borra de `settings.json` las redes ya aplicadas, con su contraseña. Las herramientas nuevas del firmware (`self.clawdin.get_settings`, `set_night_hours`, `wifi_add`, `wifi_remove`) son "sólo del usuario": el LLM no las ve.
+
+```
+Studio ──PUT /api/device──▶ settings.json ──(Clawdin se conecta: hello + MCP listo)──▶ device_sync en xiaozhi
+                                  ▲                                                      │ tools/call por el websocket
+                                  │ borra las redes aplicadas                            ▼
+                             status.json ◀──────────── escribe lo aplicado y el estado ── Clawdin
+```
+
 - **Hablar:** la página charla con Clawdin sin la placa: pide un ticket de un solo uso (`POST /api/voice/ticket`), abre `wss://<dominio>/api/voice/ws?ticket=…` y el Studio lo puentea a `ws://xiaozhi:8000/xiaozhi/v1/` por la red interna, como un aparato virtual con su token del OTA (Opus 16 kHz de ida, 24 kHz de vuelta, una charla a la vez, 10 minutos). Ver [hablar.md](hablar.md).
 
 ## 7. Firmware: de GitHub Actions al aparato
@@ -283,7 +294,7 @@ python app.py ─▶ load_config: config.yaml de fábrica + data/.config.yaml (m
 - Las claves de Anthropic, Groq y OpenAI tampoco quedan en `data/.config.yaml` (que vive en un volumen persistente): la plantilla las pone como `$${VAR}`, el archivo queda con `${VAR}` y los proveedores de Clawdin las leen del entorno del contenedor. La única que queda escrita es `CLAWDIN_AUTH_KEY`, porque el server la lee sólo de `server.auth_key`.
 - Si falta una clave, el contenedor no arranca y el log dice cuál.
 - Caddy sólo recibe `CLAWDIN_DOMAIN` y `CLAWDIN_DEVICE_ID`.
-- El Studio no lee el `.env` entero: `docker-compose.yml` le pasa sólo `STUDIO_TOKEN`, `STUDIO_ORIGIN`, `CLAWDIN_DOMAIN`, `CLAWDIN_VISION_URL`, `STUDIO_EXPECTED_OTA_URL`, `STUDIO_TRUSTED_PROXIES` y `CLAWDIN_TTS_PRESET`, y las de Hablar (`STUDIO_VOICE_WS_URL`, `STUDIO_VOICE_OTA_URL`, `STUDIO_VOICE_DEVICE_ID`, `STUDIO_VOICE_MAX_SECONDS` y `STUDIO_VOICE_IDLE_SECONDS`); ninguna clave de las APIs. Tampoco monta `data/` (donde está `data/.config.yaml`): sólo `data/studio` y `data/bin`, los dos volúmenes que comparte con xiaozhi. Corre con el disco de la imagen de sólo lectura y sin capacidades de Linux.
+- El Studio no lee el `.env` entero: `docker-compose.yml` le pasa sólo `STUDIO_TOKEN`, `STUDIO_ORIGIN`, `CLAWDIN_DOMAIN`, `CLAWDIN_VISION_URL`, `STUDIO_EXPECTED_OTA_URL`, `STUDIO_TRUSTED_PROXIES` y `CLAWDIN_TTS_PRESET`, y las de Hablar (`STUDIO_VOICE_WS_URL`, `STUDIO_VOICE_OTA_URL`, `STUDIO_VOICE_DEVICE_ID`, `STUDIO_VOICE_MAX_SECONDS` y `STUDIO_VOICE_IDLE_SECONDS`); ninguna clave de las APIs. Tampoco monta `data/` (donde está `data/.config.yaml`): sólo `data/studio`, `data/bin` y `data/device` (éste de sólo lectura), los tres volúmenes que comparte con xiaozhi. Corre con el disco de la imagen de sólo lectura y sin capacidades de Linux.
 - En GitHub, `CLAWDIN_OTA_URL` es una variable del repo (no un secreto: queda adentro del firmware). El único secret es `CLAWDIN_SIGNING_KEY`, la clave con la que se firma la app: entra al paso que la escribe en un archivo del runner (nunca a un script con `${{ }}` ni a un artefacto) y se borra al terminar, falle lo que falle.
 
 ## 9. Qué sale a Internet y qué se guarda
@@ -331,6 +342,7 @@ Qué se guarda:
 | Página del Studio ↔ API del Studio (el código de `studio/js` en Node contra la API de verdad, la página servida, la CSP) | `server/tests/test_studio_contract.py` |
 | Studio ↔ OTA real de xiaozhi-server | `server/tests/test_studio_ota.py` |
 | Studio ↔ TTS (cambio de voz en una charla abierta) | `server/tests/test_studio_tts.py` |
+| Studio ↔ aparato: lo pendiente, el gancho de `helloHandle.py` real, las herramientas y argumentos del firmware, contraseñas fuera de la API y del log | `server/tests/test_device_sync.py`, `test_studio_device.py`, `test_integration_wiring.py`, `test_deploy_install.py` |
 | CI ↔ Studio (`version.json`, nombres de los archivos, de `release_meta.py package` hasta `data/bin`) | `tools/ci/tests/test_release_meta.py`, `test_studio_pipeline.py` |
 | CI ↔ xiaozhi-esp32 (`overlay.sh`, `scripts/build.py`) | `tools/ci/tests/test_overlay.py`, `test_build_in_idf.py` |
 | Lo que se sube a git (tamaño, secretos, binarios) | `tools/ci/tests/test_repo.py` |

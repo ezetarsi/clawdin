@@ -41,6 +41,7 @@ from .persona import (
     FALLBACK_MESSAGES,
     PERSONA_SIGNATURE,
     WEEKDAYS_ES,
+    apply_studio_style,
     extract_tag,
     is_emoji_char,
     render_system_prompt,
@@ -57,6 +58,8 @@ _DATE_LINE_RE = re.compile(r"^- Fecha de hoy: .*$", re.MULTILINE)
 
 DEFAULT_MODEL = "claude-haiku-4-5"
 DEFAULT_MAX_TOKENS = 200
+# Con "habla mucho" en el Studio, que no se corte a mitad de la cuarta oración.
+TALKATIVE_MAX_TOKENS = 320
 DEFAULT_TIMEOUT_SECONDS = 30.0
 DEFAULT_CONNECT_TIMEOUT_SECONDS = 5.0
 DEFAULT_MAX_RETRIES = 1
@@ -332,6 +335,7 @@ class ClaudeLLMProvider(_ProviderBase):  # type: ignore[misc, valid-type]
     ``identity``            identidad de la persona incorporada (modo ``clawdin`` o ``auto``).
     ``timezone``            zona horaria de la hora en la persona incorporada.
     ``error_messages``      dict para cambiar las frases de emergencia.
+    ``studio_personality``  leer la personalidad elegida en el Studio en cada pedido (default sí).
     """
 
     def __init__(self, config: dict | None = None, client: Any = None):
@@ -355,6 +359,7 @@ class ClaudeLLMProvider(_ProviderBase):  # type: ignore[misc, valid-type]
         )
         custom_messages = cfg.get("error_messages") if isinstance(cfg.get("error_messages"), dict) else {}
         self.fallback_messages = {**FALLBACK_MESSAGES, **{k: str(v) for k, v in custom_messages.items() if v}}
+        self.studio_personality = _as_bool(cfg.get("studio_personality"), True)
         self.last_usage: dict[str, Any] = {}
         self._persona_warning_logged = False
         self.client = client if client is not None else self._build_client(cfg)
@@ -427,12 +432,15 @@ class ClaudeLLMProvider(_ProviderBase):  # type: ignore[misc, valid-type]
         kwargs = kwargs or {}
         converted = convert_dialogue(dialogue, drop_fewshot=self.drop_fewshot)
         system_text = self._resolve_system_prompt(converted.system) if persona else converted.system
+        personality = self._read_personality() if persona else {}
+        if personality:
+            system_text = apply_studio_style(system_text, personality)
         spec = convert_tools(functions, strip_direct_answer=self.strip_direct_answer) if functions else ToolSpec()
 
         max_tokens = _as_int(kwargs.get("max_tokens"))
         params: dict[str, Any] = {
             "model": self.model,
-            "max_tokens": max_tokens if max_tokens and max_tokens > 0 else self.max_tokens,
+            "max_tokens": max_tokens if max_tokens and max_tokens > 0 else self._default_max_tokens(personality),
             "messages": converted.messages,
         }
         if spec.tools:
@@ -460,6 +468,23 @@ class ClaudeLLMProvider(_ProviderBase):  # type: ignore[misc, valid-type]
         if self.effort:
             params["output_config"] = {"effort": self.effort}
         return params, spec
+
+    def _read_personality(self) -> dict[str, str]:
+        """Lo que se eligió en Personalidad del Studio (settings.json), leído en cada pedido."""
+        if not self.studio_personality:
+            return {}
+        try:
+            from clawdin.studio_api.settings_store import read_personality
+
+            return read_personality()
+        except Exception as exc:  # sin archivo o roto: la persona de siempre
+            _log.debug(f"Sin personalidad del Studio: {exc}")
+            return {}
+
+    def _default_max_tokens(self, personality: dict[str, str]) -> int:
+        if personality.get("talk") == "mucho":
+            return max(self.max_tokens, TALKATIVE_MAX_TOKENS)
+        return self.max_tokens
 
     def _spanish_date_line(self, server_system: str) -> str:
         """La fecha de nuestra plantilla en castellano (el server la pone en ISO con el día en chino)."""

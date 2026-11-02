@@ -77,7 +77,7 @@ De mayor a menor: **sistema > permiso > código > gestos de una vez > voz > ambi
 | Tema | Regla |
 |---|---|
 | Modo | Oficina por defecto (las emociones se ven 2,5 s y vuelve a `hablando`; `tarea_lista` cada 20 s como mucho). Drama: emociones durante toda la respuesta, `tarea_lista` cada 5 s. Se cambia con la herramienta MCP y queda guardado. Clawdin no suma sonidos propios en ningún modo; los avisos de xiaozhi (activación, errores) siguen sonando (ver "Qué no está probado"). |
-| Noche | De 23:00 a 08:00: brillo 10 %, sin festejos (`subir_nivel`, `tarea_lista` de Claude Code), se duerme al minuto sin actividad. Un nivel ganado de noche se festeja a la mañana. |
+| Noche | De 23:00 a 08:00 de fábrica (se cambia desde el Studio con `self.clawdin.set_night_hours` y queda en NVS; la misma hora de inicio y fin la apaga): brillo 10 %, sin festejos (`subir_nivel`, `tarea_lista` de Claude Code), se duerme al minuto sin actividad. Un nivel ganado de noche se festeja a la mañana. |
 | Niveles | El nivel n se alcanza con 50.000 × n tokens de salida acumulados. Como mucho 2 festejos completos por día; los siguientes son `subir_nivel_compacto` (si el motor no lo tiene, `te_vi`). Nunca durante un permiso pendiente: se posterga hasta que se resuelve. |
 | Pomodoro | 25 minutos por defecto (`foco`); al terminar, `tarea_lista` como aviso, no como festejo: también de noche. Si en ese momento hay un permiso o está en el bolsillo, espera hasta 10 minutos para mostrarlo. Se arranca por voz con `self.clawdin.start_pomodoro`. |
 | Emociones | `laughing`/`funny` → `risa`; `happy`, `relaxed`, `cool`... → `contento`; `sad`/`crying` → `triste`; `angry` → `enojado`; `loving`/`kissy` → `enamorado`; `surprised`/`shocked` → `sorprendido`; `thinking` → `pensando`; `confused` → `confundido`. Si llegan antes de que empiece a hablar, se muestran cuando empieza. |
@@ -221,6 +221,15 @@ El relay por MQTT (`relay/`, ver [docs/relay.md](../../docs/relay.md)) usa este 
 | `self.clawdin.stop_pomodoro` | Lo corta |
 | `self.clawdin.set_drama_mode` (`enabled`) | Modo drama u oficina (queda guardado) |
 
+Y cuatro "sólo del usuario" (el LLM no las ve) para Clawdin Studio: las llama xiaozhi-server cuando Clawdin se conecta, con lo que quedó pendiente en el Studio (`server/clawdin/device_sync`).
+
+| Herramienta | Para qué |
+|---|---|
+| `self.clawdin.get_settings` | Versión del firmware, modo, horario de noche y los nombres de las redes WiFi guardadas (sin contraseñas) |
+| `self.clawdin.set_night_hours` (`start_hour`, `end_hour`, de 0 a 23) | El horario de noche; queda en NVS (`night_start`, `night_end`) y se aplica al arrancar |
+| `self.clawdin.wifi_add` (`ssid`, `password`) | Guarda una red (o le cambia la contraseña) en el `SsidManager` de esp-wifi-connect |
+| `self.clawdin.wifi_remove` (`ssid`) | Se olvida de una red; la conexión de ahora sigue hasta que se reinicie |
+
 Se conserva `self.system.reconfigure_wifi`. El brillo sigue usando `self.screen.set_brightness` de xiaozhi: es el brillo "del usuario", y el director le pone techo (noche 10 %, sueño 20 %, bolsillo 0 %).
 
 ## Ajustes
@@ -228,7 +237,7 @@ Se conserva `self.system.reconfigure_wifi`. El brillo sigue usando `self.screen.
 - `boards/clawdin-amoled-1.75/config.h`: `CLAWDIN_DISPLAY_FPS` (30; como mucho un cuadro por tick de FreeRTOS, o sea 100 con la configuración de xiaozhi) `CLAWDIN_IMU_SCREEN_UP_SIGN` (1; si `siesta` salta con la pantalla hacia arriba, poné -1) y `CLAWDIN_BUDDY_BLE` (1; en 0 no prende el BLE con Claude Desktop, ver [docs/ble.md](../../docs/ble.md#configuración)).
 - `display/clawdin_face_display.h`, `ClawdinDisplayConfig`: `orbit_step_ms` (3 minutos; 0 apaga el corrimiento contra marcas).
 - `director/gesture_director.h`, `DirectorConfig`: todos los tiempos y umbrales (guarda de 600 ms, 30 s de espera, radio 9, 180°, 50.000 tokens por nivel, 2 festejos por día, noche 23 a 8, brillo del dock quieto 30 % a los 10 minutos, etc.).
-- Lo que se guarda en NVS (espacio `clawdin`): tokens acumulados, último total informado, tokens de hoy, festejos de hoy, si ya nació y el modo. Se escribe al subir de nivel, al festejar y cada 5 minutos si hay tokens nuevos. La capa BLE usa el espacio `clawdin_ble` (nombre, dueño, aprobados y rechazados; los emparejamientos los guarda NimBLE en el suyo) y el relay `clawdin_relay` (su configuración, con las claves). Una instalación completa por USB borra todo.
+- Lo que se guarda en NVS (espacio `clawdin`): tokens acumulados, último total informado, tokens de hoy, festejos de hoy, si ya nació, el modo y el horario de noche (`night_start`, `night_end`). Se escribe al subir de nivel, al festejar y cada 5 minutos si hay tokens nuevos. La capa BLE usa el espacio `clawdin_ble` (nombre, dueño, aprobados y rechazados; los emparejamientos los guarda NimBLE en el suyo) y el relay `clawdin_relay` (su configuración, con las claves). Una instalación completa por USB borra todo.
 
 ## Pruebas
 

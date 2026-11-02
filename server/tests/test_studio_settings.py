@@ -15,6 +15,7 @@ from clawdin.studio_api import testing as T  # noqa: E402
 from clawdin.studio_api.settings_store import (  # noqa: E402
     SettingsStore,
     read_active_voice_preset,
+    read_personality,
     read_settings,
     settings_path,
 )
@@ -41,7 +42,9 @@ def test_round_trip(tmp_path):
             status, data = await call(client, "GET", "/api/settings")
             assert status == 200
             assert data == {"voice_preset": "timido_tomas", "voice_preset_source": "default",
-                            "default_voice_preset": "timido_tomas", "updated_at": None}
+                            "default_voice_preset": "timido_tomas",
+                            "personality": {"tone": "normal", "talk": "normal"}, "device_name": "Clawdin",
+                            "updated_at": None}
 
             status, saved = await call(client, "PUT", "/api/settings", {"voice_preset": "G"})
             assert status == 200
@@ -66,6 +69,39 @@ def test_round_trip(tmp_path):
     run(go())
 
 
+def test_personality_and_name_round_trip_and_keep_the_rest(tmp_path):
+    async def go():
+        async with T.studio_client(T.make_config(tmp_path)) as client:
+            await call(client, "PUT", "/api/settings", {"voice_preset": "G"})
+            await call(client, "PUT", "/api/device", {"volume": 20})
+            status, data = await call(client, "PUT", "/api/settings", {
+                "personality": {"tone": "tierno", "talk": "poco"}, "device_name": "  Clawdin del escritorio ",
+            })
+            assert status == 200
+            assert data["personality"] == {"tone": "tierno", "talk": "poco"}
+            assert data["device_name"] == "Clawdin del escritorio"
+            assert data["voice_preset"] == "chiquitin_tomas", "no se pierde la voz"
+            on_disk = json.loads(settings_file(tmp_path).read_text(encoding="utf-8"))
+            assert on_disk["device"]["volume"]["value"] == 20, "ni lo pendiente del aparato"
+            assert read_personality(settings_file(tmp_path)) == {"tone": "tierno", "talk": "poco"}
+
+            # La página de Voz devuelve el objeto entero: tiene que seguir andando.
+            status, again = await call(client, "PUT", "/api/settings", {**data, "voice_preset": "B"})
+            assert status == 200 and again["personality"] == data["personality"]
+
+            status, data = await call(client, "PUT", "/api/settings", {"personality": None, "device_name": ""})
+            assert data["personality"] == {"tone": "normal", "talk": "normal"} and data["device_name"] == "Clawdin"
+
+    run(go())
+
+
+def test_read_personality_without_a_file_is_the_usual_one(tmp_path):
+    assert read_personality(tmp_path / "no-esta.json") == {"tone": "normal", "talk": "normal"}
+    broken = tmp_path / "s.json"
+    broken.write_text('{"personality": {"tone": "malvado", "talk": "mucho"}}', encoding="utf-8")
+    assert read_personality(broken) == {"tone": "normal", "talk": "mucho"}
+
+
 def test_default_comes_from_clawdin_tts_preset(tmp_path):
     async def go():
         environ = {"CLAWDIN_TTS_PRESET": "H"}
@@ -86,6 +122,11 @@ def test_default_comes_from_clawdin_tts_preset(tmp_path):
     ({"voice_preset": "x" * 100}, 400, "voice_preset"),
     ({"voz": "G"}, 400, "voz"),
     ({"voice_preset": "G", "wifi": {"ssid": "casa"}}, 400, "wifi"),
+    ({"personality": {"tone": "malvado"}}, 400, "tono"),
+    ({"personality": {"talk": "nada"}}, 400, "habla"),
+    ({"personality": "tierno"}, 400, "personality"),
+    ({"device_name": "x" * 41}, 400, "nombre"),
+    ({"device_name": 7}, 400, "nombre"),
     (["G"], 400, "objeto"),
     ("G", 400, "objeto"),
 ])

@@ -3,7 +3,9 @@
 Rutas (JSON, ver README.md):
 
     GET  /api/health                     sin token
-    GET  /api/settings                   PUT /api/settings {voice_preset}
+    GET  /api/settings                   PUT /api/settings {voice_preset, personality, device_name}
+    GET  /api/device                     PUT /api/device {volume, brightness, drama_mode, night}
+    POST /api/device/reboot {cancel?}    POST /api/device/wifi {op: add|remove|cancel, ...}
     GET  /api/voices
     GET  /api/firmware/versions
     POST /api/firmware/upload            multipart: merged, app, version_json
@@ -26,6 +28,7 @@ JSON y token.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import json
 import logging
@@ -39,18 +42,24 @@ from aiohttp import BodyPartReader, web
 
 from . import API_VERSION
 from .config import StudioConfig
+from .device_store import DeviceStore
 from .firmware import UPLOAD_FIELDS, FirmwareError, FirmwareStore
 from .security import FailureLimiter, bearer_token, client_key, origin_allowed, safe_resolve, token_matches
 from .settings_store import SettingsError, SettingsStore
 from .voice_bridge import VOICE_TICKET_PATH, VOICE_WS_PATH, VoiceBridge
 from .voices import SampleUnavailable, VoiceSamples, catalog
 
-__all__ = ["create_app", "CONFIG_KEY", "FIRMWARE_KEY", "LIMITER_KEY", "SETTINGS_KEY", "VOICES_KEY", "VOICE_BRIDGE_KEY"]
+__all__ = [
+    "create_app", "CONFIG_KEY", "DEVICE_KEY", "FIRMWARE_KEY", "LIMITER_KEY", "SETTINGS_KEY", "VOICES_KEY",
+    "VOICE_BRIDGE_KEY",
+]
 
 log = logging.getLogger("clawdin.studio")
 
 CONFIG_KEY = web.AppKey("clawdin_studio_config", StudioConfig)
 SETTINGS_KEY = web.AppKey("clawdin_studio_settings", SettingsStore)
+DEVICE_KEY = web.AppKey("clawdin_studio_device", DeviceStore)
+RECONCILE_TASK_KEY = web.AppKey("clawdin_studio_reconcile", asyncio.Task)
 FIRMWARE_KEY = web.AppKey("clawdin_studio_firmware", FirmwareStore)
 VOICES_KEY = web.AppKey("clawdin_studio_voices", VoiceSamples)
 LIMITER_KEY = web.AppKey("clawdin_studio_limiter", FailureLimiter)
@@ -313,6 +322,38 @@ async def put_settings(request: web.Request) -> web.Response:
     return json_response(result)
 
 
+# El aparato: lo pedido se aplica la próxima vez que Clawdin se conecta (device_store.py).
+async def get_device(request: web.Request) -> web.Response:
+    store = request.app[DEVICE_KEY]
+    await store.reconcile()
+    return json_response(store.view())
+
+
+async def put_device(request: web.Request) -> web.Response:
+    changes = await read_json_object(request)
+    result = await request.app[DEVICE_KEY].update(changes)
+    log.info("Ajustes del aparato pedidos: %s", ", ".join(sorted(changes)) or "ninguno")
+    return json_response(result)
+
+
+async def device_reboot(request: web.Request) -> web.Response:
+    body = await read_json_object(request)
+    cancel = body.get("cancel") is True
+    result = await request.app[DEVICE_KEY].reboot(cancel=cancel)
+    log.info("Reinicio del aparato %s", "cancelado" if cancel else "pedido")
+    return json_response(result)
+
+
+async def device_wifi(request: web.Request) -> web.Response:
+    body = await read_json_object(request)
+    store = request.app[DEVICE_KEY]
+    await store.reconcile()
+    result = await store.wifi(body)
+    # Nunca la contraseña ni el nombre de la red en el log.
+    log.info("WiFi del aparato: %s", body.get("op"))
+    return json_response(result)
+
+
 async def get_voices(request: web.Request) -> web.Response:
     settings = request.app[SETTINGS_KEY].effective()
     return json_response(catalog(active=settings["voice_preset"], default=settings["default_voice_preset"]))
@@ -455,6 +496,16 @@ async def _on_startup(app: web.Application) -> None:
         "Clawdin Studio: datos en %s, OTA en %s, página en %s, versión ofrecida: %s",
         config.data_dir, config.ota_bin_dir, config.static_dir, target or "ninguna",
     )
+    # Borra de settings.json las redes WiFi que el aparato ya tomó (con su contraseña).
+    app[RECONCILE_TASK_KEY] = asyncio.get_running_loop().create_task(app[DEVICE_KEY].reconcile_forever())
+
+
+async def _on_cleanup(app: web.Application) -> None:
+    task = app.get(RECONCILE_TASK_KEY)
+    if task is not None:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 def create_app(
@@ -470,7 +521,8 @@ def create_app(
         client_max_size=1024 * 1024,  # JSON; la subida de firmware va por streaming con sus propios límites
     )
     app[CONFIG_KEY] = config
-    app[SETTINGS_KEY] = SettingsStore(config.settings_file, environ=environ)
+    app[SETTINGS_KEY] = settings = SettingsStore(config.settings_file, environ=environ)
+    app[DEVICE_KEY] = DeviceStore(settings, config.device_status_file)
     app[FIRMWARE_KEY] = FirmwareStore(
         config.firmware_dir,
         config.ota_bin_dir,
@@ -490,6 +542,10 @@ def create_app(
     router.add_get("/api/health", health)
     router.add_get("/api/settings", get_settings)
     router.add_put("/api/settings", put_settings)
+    router.add_get("/api/device", get_device)
+    router.add_put("/api/device", put_device)
+    router.add_post("/api/device/reboot", device_reboot)
+    router.add_post("/api/device/wifi", device_wifi)
     router.add_get("/api/voices", get_voices)
     router.add_get("/api/firmware/versions", list_versions)
     router.add_post("/api/firmware/upload", upload_firmware)
@@ -504,5 +560,6 @@ def create_app(
     router.add_get("/{tail:.*}", static_file)
 
     app.on_startup.append(_on_startup)
+    app.on_cleanup.append(_on_cleanup)
     app.on_shutdown.append(voice.shutdown)
     return app

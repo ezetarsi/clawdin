@@ -169,6 +169,12 @@ void GestureDirector::SetMode(Mode mode, uint32_t now) {
     RefreshBase(now);
 }
 
+void GestureDirector::SetNightHours(int start_hour, int end_hour) {
+    auto hour = [](int h) { return h < 0 ? 0 : (h > 23 ? 23 : h); };
+    cfg_.night_start_hour = hour(start_hour);
+    cfg_.night_end_hour = hour(end_hour);
+}
+
 void GestureDirector::SetUserBrightness(int percent) {
     if (percent < 0) percent = 0;
     if (percent > 100) percent = 100;

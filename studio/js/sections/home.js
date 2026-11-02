@@ -51,11 +51,14 @@ const SHORTCUTS = [
   { path: '/actualizaciones', icon: 'download', title: 'Publicar una actualización', text: 'Subí un build y Clawdin se actualiza solo por WiFi.' },
   { path: '/voz', icon: 'speaker', title: 'Elegir la voz', text: 'Escuchá las voces de robotito y quedate con una.' },
   { path: '/hablar', icon: 'mic', title: 'Hablar con Clawdin', text: 'Charlá desde la compu, sin la placa.' },
+  { path: '/personalidad', icon: 'heart', title: 'Personalidad y horarios', text: 'Más tierno, más gracioso o más serio, y a qué hora se va a dormir.' },
+  { path: '/dispositivo', icon: 'sliders', title: 'Dispositivo', text: 'Brillo, volumen, batería y la última vez que se conectó.' },
+  { path: '/wifi', icon: 'wifi', title: 'Redes WiFi', text: 'Las redes que conoce: agregá o borrá sin el modo configuración.' },
 ];
 
 export function renderHome() {
   return html`<div class="home-hero">
-    ${pageHeader('Clawdin Studio', 'Desde acá instalás el firmware, mirás la consola, publicás actualizaciones, elegís la voz de Clawdin y charlás con él.')}
+    ${pageHeader('Clawdin Studio', 'Desde acá instalás el firmware, mirás la consola, publicás actualizaciones, elegís la voz y la personalidad de Clawdin, lo ajustás y charlás con él.')}
     <div class="home-mascot">
       ${renderMascot({ size: 88, className: 'mascot-hero' })}
       <p class="mascot-hint" aria-hidden="true">Hacele cosquillas</p>

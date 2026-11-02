@@ -114,6 +114,7 @@ public:
     void StopPomodoro();
     void SetDramaMode(bool drama);
     bool drama_mode();
+    void SetNightHours(int start_hour, int end_hour);  // the board persists them (NVS)
     bool SoundsAllowed();
 
     // ---- Games (MCP self.game.start) ----------------------------------------

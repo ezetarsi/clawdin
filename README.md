@@ -85,7 +85,11 @@ Clawdin Studio es la página web que sirve el propio VPS, en `https://<tu domini
 | Actualizaciones | Las versiones publicadas con su changelog, subir un build de GitHub Actions y elegir cuál baja Clawdin por WiFi. |
 | Voz | Escuchar las muestras de los 10 presets y elegir la activa (por defecto `timido_tomas`). Vale desde la frase siguiente, sin reiniciar nada. |
 | Hablar | Charlar con Clawdin sin la placa: mantener apretado para hablar, la transcripción y la carita reaccionando. Gasta las claves de Groq (u OpenAI) y Anthropic. [docs/hablar.md](docs/hablar.md) |
-| Personalidad y horarios, Dispositivo, Redes WiFi | Próximamente (v2): por ahora son páginas que cuentan qué va a haber. |
+| Personalidad y horarios | Más tierno, más gracioso o más serio, y cuánto habla (vale desde la respuesta siguiente); modo oficina o drama y el horario de noche (de fábrica, de 23 a 8). Los recordatorios con horario fijo todavía no (el firmware no tiene alarmas). |
+| Dispositivo | Cuándo se conectó por última vez, versión, batería, red y zona horaria; brillo, volumen, su nombre en el Studio y reiniciarlo. |
+| Redes WiFi | Las redes guardadas y cuál usa; agregar o borrar una sin el modo configuración. |
+
+Clawdin no está siempre conectado (abre la conexión cuando lo despertás y el servidor la cierra a los ~2 minutos de silencio), así que lo que se cambia del aparato **se aplica la próxima vez que Clawdin se conecta**: el Studio lo guarda y xiaozhi-server lo aplica con las herramientas MCP del aparato apenas se conecta, y anota cómo quedó (`server/clawdin/device_sync`). La contraseña de una red WiFi queda en el servidor sólo hasta que Clawdin la toma.
 
 **Cómo se entra:** abrí `https://<tu dominio>/` y pegá el token del Studio (`STUDIO_TOKEN` del `deploy/.env` del VPS). Queda guardado sólo en esa pestaña (`sessionStorage`) y viaja únicamente a `/api`. Todo lo que cambia algo (subir firmware, elegir el OTA, cambiar la voz) y charlar en Hablar (gasta claves) pide ese token; 10 intentos fallidos en 10 minutos bloquean a quien los hizo. La página y las muestras de voz son públicas y de sólo lectura. Los binarios del firmware se bajan sin token (ESP Web Tools no manda encabezados), pero en una ruta con una clave que sólo da la lista de versiones (con token); los datos de cada versión (changelog, commits) sólo salen de la API. El firmware no lleva claves. La página no carga código de terceros salvo ESP Web Tools (plan B del instalador, sólo si lo pedís); esptool-js va copiado en `studio/vendor`.
 
@@ -208,7 +212,7 @@ Lo que falta para cerrar v1:
 
 ### v2: más cosas que hacer con él
 
-- En el Studio: personalidad y horarios (modo oficina/drama, noche, sueño), ajustes del aparato (brillo, volumen) y redes WiFi. Hoy son páginas "Próximamente".
+- En el Studio: personalidad y horarios, ajustes del aparato y redes WiFi (hechos: se aplican cuando Clawdin se conecta; falta probarlos con la placa). Faltan los recordatorios y pomodoros con horario fijo, que necesitan alarmas en el firmware.
 - Timers, alarmas y silenciar el micrófono en el firmware. Los intents ya los entienden y los piden con nombres acordados; hoy Clawdin contesta "Uy, eso todavía no lo sé hacer".
 - Los tres gestos que el director pide y el motor todavía no tiene: `fallo`, `en_la_compu` y `subir_nivel_compacto` (hoy usan `ups`, `no_entendi` y `te_vi`).
 - Silenciar los sonidos propios de xiaozhi en modo oficina y de noche. El pip de un permiso en el bolsillo queda afuera en modo oficina (si no, casi nunca sonaría; de noche ya no suena): ver [docs/aviso-y-cortados.md](docs/aviso-y-cortados.md#1-aviso-en-el-bolsillo).

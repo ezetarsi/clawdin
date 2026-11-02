@@ -310,3 +310,13 @@ def test_the_real_web_client_against_the_real_api(tmp_path):
     # La URL que el OTA de xiaozhi le va a dar al aparato (pasa por la excepción del Caddyfile).
     assert versions[0]["device_url"] == "https://clawdin.example.com/xiaozhi/ota/download/clawdin-amoled-1.75_1.2.0.bin"
     assert report["manifest"]["builds"][0]["parts"] == [{"path": "merged.bin", "offset": 0}]
+
+    # Personalidad y aparato: lo que va a leer xiaozhi-server (el LLM y device_sync).
+    from clawdin.device_sync.state import pending_device_changes, pending_wifi_ops
+    from clawdin.studio_api.settings_store import read_personality, read_settings
+
+    assert read_personality(config.settings_file) == {"tone": "gracioso", "talk": "poco"}
+    saved = read_settings(config.settings_file)
+    assert set(pending_device_changes(saved, {})) == {"volume", "drama_mode", "night", "reboot"}
+    [op] = pending_wifi_ops(saved, {})
+    assert (op["ssid"], op["password"]) == ("Casa", report["wifi_password"])

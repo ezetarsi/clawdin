@@ -2,15 +2,15 @@
 // de archivos estáticos, sin reglas de reescritura.
 
 export const ROUTES = [
-  { id: 'inicio', path: '/', label: 'Inicio', icon: 'home', group: 'v1' },
-  { id: 'firmware', path: '/firmware', label: 'Firmware', icon: 'chip', group: 'v1' },
-  { id: 'consola', path: '/consola', label: 'Consola', icon: 'terminal', group: 'v1' },
-  { id: 'actualizaciones', path: '/actualizaciones', label: 'Actualizaciones', icon: 'download', group: 'v1' },
-  { id: 'voz', path: '/voz', label: 'Voz', icon: 'speaker', group: 'v1' },
-  { id: 'hablar', path: '/hablar', label: 'Hablar', icon: 'mic', group: 'v1' },
-  { id: 'personalidad', path: '/personalidad', label: 'Personalidad y horarios', icon: 'heart', group: 'v2' },
-  { id: 'dispositivo', path: '/dispositivo', label: 'Dispositivo', icon: 'sliders', group: 'v2' },
-  { id: 'wifi', path: '/wifi', label: 'Redes WiFi', icon: 'wifi', group: 'v2' },
+  { id: 'inicio', path: '/', label: 'Inicio', icon: 'home' },
+  { id: 'firmware', path: '/firmware', label: 'Firmware', icon: 'chip' },
+  { id: 'consola', path: '/consola', label: 'Consola', icon: 'terminal' },
+  { id: 'actualizaciones', path: '/actualizaciones', label: 'Actualizaciones', icon: 'download' },
+  { id: 'voz', path: '/voz', label: 'Voz', icon: 'speaker' },
+  { id: 'hablar', path: '/hablar', label: 'Hablar', icon: 'mic' },
+  { id: 'personalidad', path: '/personalidad', label: 'Personalidad y horarios', icon: 'heart' },
+  { id: 'dispositivo', path: '/dispositivo', label: 'Dispositivo', icon: 'sliders' },
+  { id: 'wifi', path: '/wifi', label: 'Redes WiFi', icon: 'wifi' },
 ];
 
 export function parseHash(hash) {

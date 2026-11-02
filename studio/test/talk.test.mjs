@@ -739,9 +739,9 @@ test('vista: página, estados y botón accesibles', () => {
   assert.match(limitsText({ max_seconds: 600, idle_seconds: 60 }), /1 minuto sin hablar/);
 });
 
-test('menú: Hablar con su ícono, entre las secciones de la v1', () => {
+test('menú: Hablar con su ícono, entre las secciones', () => {
   const route = ROUTES.find((r) => r.id === 'hablar');
-  assert.deepEqual(route, { id: 'hablar', path: '/hablar', label: 'Hablar', icon: 'mic', group: 'v1' });
+  assert.deepEqual(route, { id: 'hablar', path: '/hablar', label: 'Hablar', icon: 'mic' });
   assert.ok(ICONS.mic.every((row) => row.length === 8) && ICONS.mic.length === 8);
   assert.equal(typeof SECTIONS.hablar, 'function');
 });

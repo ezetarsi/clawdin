@@ -11,7 +11,6 @@ import { clawdLogo, CLAWD, pixelRects } from '../js/pixel.js';
 import { buildHash, parseHash, ROUTES } from '../js/router.js';
 import { healthVersion, renderHome, renderStatus, summarizeFirmware } from '../js/sections/home.js';
 import { renderFirmwarePage, renderProgress, renderVersionPicker, runFlash, session } from '../js/sections/firmware.js';
-import { renderSoon } from '../js/sections/soon.js';
 import { compareWithPublished, createUpdatesController, renderUploadActions, renderVersions } from '../js/sections/updates.js';
 import { createVoiceController, DEFAULT_VOICE, isDefaultVoice, renderVoices } from '../js/sections/voice.js';
 import { renderConsolePage } from '../js/sections/console.js';
@@ -100,7 +99,9 @@ test('entrada: campo de token accesible; menú con la sección actual', () => {
   const nav = String(renderNav('voz'));
   assert.equal((nav.match(/aria-current="page"/g) || []).length, 1);
   assert.match(nav, /href="#\/voz" class="nav-link" aria-current="page"/);
-  assert.match(nav, /Próximamente/);
+  // Personalidad, Dispositivo y Redes WiFi ya son secciones como las otras.
+  assert.doesNotMatch(nav, /Próximamente|pronto/);
+  for (const path of ['/personalidad', '/dispositivo', '/wifi']) assert.match(nav, new RegExp(`href="#${path}" class="nav-link"`));
 });
 
 test('barra: Clawdin vivo al lado del link al inicio, no adentro', () => {
@@ -123,14 +124,6 @@ test('inicio: un Clawdin grande para hacerle cosquillas, con su pista', () => {
   assert.equal((home.match(/data-mascot/g) || []).length, 1);
 });
 
-test('próximamente: personalidad, dispositivo y WiFi', () => {
-  for (const id of ['personalidad', 'dispositivo', 'wifi']) {
-    const out = String(renderSoon(id));
-    assert.match(out, /Próximamente/);
-    assert.match(out, /llega en la v2/);
-  }
-  assert.ok(ROUTES.filter((r) => r.group === 'v2').every((r) => ['personalidad', 'dispositivo', 'wifi'].includes(r.id)));
-});
 
 test('actualizaciones: destino OTA marcado, changelog escapado, URLs peligrosas fuera', () => {
   const out = String(renderVersions({ status: 'ready', versions: sortVersionsDesc(VERSIONS), busy: null }));

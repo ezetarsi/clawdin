@@ -10,9 +10,11 @@ navegador ──HTTPS──▶ Caddy ──▶ Studio (aiohttp, :8080)
                                        │ escribe
                                        ▼
                           volumen de datos de xiaozhi-server
-                           ├─ studio/settings.json ──▶ lo lee el TTS en cada frase
+                           ├─ studio/settings.json ──▶ lo leen el TTS (voz), el LLM (personalidad)
+                           │                          y device_sync (cambios para el aparato)
                            ├─ studio/firmware/<versión>/...
-                           └─ bin/<placa>_<versión>.bin ──▶ lo ofrece el OTA de xiaozhi
+                           ├─ bin/<placa>_<versión>.bin ──▶ lo ofrece el OTA de xiaozhi
+                           └─ device/status.json ◀── lo escribe xiaozhi cuando Clawdin se conecta
 ```
 
 ## Cómo se corre
@@ -36,6 +38,7 @@ En el VPS corre como un servicio más de Docker Compose, con la misma imagen que
 | `STUDIO_DATA_DIR` | Carpeta de datos del Studio. **Obligatoria**. En Docker: `/opt/xiaozhi-esp32-server/data/studio`. | — |
 | `STUDIO_OTA_BIN_DIR` | El `data/bin` de xiaozhi-server. | `$STUDIO_DATA_DIR/../bin` |
 | `STUDIO_SETTINGS_FILE` | El archivo de ajustes, si no va en la carpeta de datos. | `$STUDIO_DATA_DIR/settings.json` |
+| `STUDIO_DEVICE_STATUS_FILE` | Lo que contó Clawdin la última vez que se conectó (lo escribe xiaozhi-server, que lo busca en `CLAWDIN_DEVICE_STATUS_FILE` o `data/device/status.json`). | `$STUDIO_DATA_DIR/../device/status.json` |
 | `STUDIO_STATIC_DIR` | La página. | `<repo>/studio` (en la imagen, `/opt/clawdin/studio`) |
 | `STUDIO_SAMPLES_DIR` | Muestras de voz ya grabadas. | `<repo>/design/voz/muestras_preset` si existe |
 | `STUDIO_ORIGIN` | Orígenes permitidos para CORS, separados por coma (`https://studio.ejemplo.com`). Vacío: sólo el mismo origen. | vacío |
@@ -58,8 +61,12 @@ Todo es JSON. Todo lo de `/api` pide `Authorization: Bearer <STUDIO_TOKEN>`, sal
 | Método y ruta | Qué hace |
 |---|---|
 | `GET /api/health` | `{"status": "ok", "service": "clawdin-studio", "api_version": "1.0.0"}`. Sin token. |
-| `GET /api/settings` | `{"voice_preset", "voice_preset_source", "default_voice_preset", "updated_at"}`. `voice_preset_source` es `studio`, `env` o `default`. |
-| `PUT /api/settings` | `{"voice_preset": "G"}`. Acepta el nombre, la letra o el archivo de muestra y guarda el nombre (`chiquitin_tomas`). `null` vuelve a la voz de la config. Se puede mandar el mismo objeto que devolvió el GET (las claves de sólo lectura se ignoran); cualquier otra clave es 400. |
+| `GET /api/settings` | `{"voice_preset", "voice_preset_source", "default_voice_preset", "personality": {"tone", "talk"}, "device_name", "updated_at"}`. `voice_preset_source` es `studio`, `env` o `default`. |
+| `PUT /api/settings` | `{"voice_preset": "G"}`. Acepta el nombre, la letra o el archivo de muestra y guarda el nombre (`chiquitin_tomas`). `null` vuelve a la voz de la config. `personality`: `tone` es `normal`, `tierno`, `gracioso` o `serio` y `talk`, `poco`, `normal` o `mucho` (`null` vuelve a lo de siempre). `device_name`: hasta 40 letras, sólo para mostrar en el Studio. Se puede mandar el mismo objeto que devolvió el GET (las claves de sólo lectura se ignoran); cualquier otra clave es 400. |
+| `GET /api/device` | Lo que contó Clawdin la última vez que se conectó y lo que espera a la próxima: `{"last_seen", "device_id", "firmware_version", "battery", "timezone_offset", "settings", "reported", "pending", "errors", "missing_tools", "wifi": {"current", "signal", "saved", "pending"}, "limits"}` (ver "El aparato"). Nunca devuelve contraseñas. |
+| `PUT /api/device` | `{"volume": 0-100, "brightness": 0-100, "drama_mode": bool, "night": {"enabled", "start": 0-23, "end": 0-23}}`, cualquiera de ellos. Queda pendiente hasta que Clawdin se conecte. Contesta como el GET. |
+| `POST /api/device/reboot` | `{}` pide reiniciarlo la próxima vez que se conecte (después de aplicar lo demás); `{"cancel": true}` lo saca. |
+| `POST /api/device/wifi` | `{"op": "add", "ssid", "password"}` (de 8 a 64 caracteres ASCII, o vacía para una red abierta), `{"op": "remove", "ssid"}` o `{"op": "cancel", "id"}`. Hasta 10 pendientes; uno nuevo para la misma red reemplaza al anterior. Ni la contraseña ni el nombre de la red van al log. |
 | `GET /api/voices` | `[{"id", "label", "description", "sample_url", "tag", "edge_voice", "is_default", "is_active"}]`, en el orden de las muestras (0, A a I). |
 | `GET /api/firmware/versions` | Las versiones, de la más nueva a la más vieja (comparando números): `[{"version", "date", "changelog", "size", "sha256", "manifest_url", "ota_url", "is_ota_target", "board", "chip_family", "uploaded_at", "build", "ota_check_url", "app_info", "files", "device_url"}]`. `size` y `sha256` son de la app (lo que baja el OTA); `files` tiene los de la imagen completa también. `ota_check_url` es a dónde le pregunta ese firmware por actualizaciones. `device_url` es la URL que recibe el aparato, sólo en la versión elegida. |
 | `POST /api/firmware/upload` | Multipart con `merged` (la imagen completa, `merged-binary.bin`), `app` (la app sola, `xiaozhi.bin`) y `version_json` (el `version.json` del build). También acepta `merged_bin`, `app_bin` y `version`. Devuelve 201 con la versión, como en la lista. |
@@ -126,6 +133,16 @@ Límites que vienen de xiaozhi y conviene saber:
 
 `PUT /api/settings` escribe `settings.json` de forma atómica. El proveedor de TTS (`clawdin/tts/provider.py`) lo lee en cada frase: la voz nueva vale desde la frase siguiente, también en conexiones ya abiertas, sin reiniciar nada. La voz del Studio le gana a `CLAWDIN_TTS_PRESET` y al `preset` de la config; los `voice`, `rate`, `pitch` y `preset_overrides` de la config se siguen aplicando encima. Si el archivo está roto o nombra una voz que ya no existe, el TTS sigue con la de la config y lo avisa una vez en el log.
 
+## El aparato
+
+Clawdin no está siempre conectado: abre el websocket cuando lo despertás y xiaozhi-server lo cierra a los ~2 minutos de silencio. El Studio no le habla en vivo:
+
+1. `PUT /api/device` y compañía guardan lo pedido en `settings.json` (`device` y `wifi_ops`), cada cambio con una revisión (milisegundos del reloj, siempre creciente).
+2. Cuando Clawdin se conecta, `clawdin.device_sync` (un gancho en `core/handle/helloHandle.py` de xiaozhi, que pone `install_into_server`) espera a que su MCP esté listo, aplica lo pendiente con sus herramientas (`self.audio_speaker.set_volume`, `self.screen.set_brightness`, `self.clawdin.set_drama_mode`, `self.clawdin.set_night_hours`, `self.clawdin.wifi_add`, `self.clawdin.wifi_remove` y, al final, `self.reboot`), lee cómo quedó (`self.get_device_status` y `self.clawdin.get_settings`) y escribe `data/device/status.json` con lo aplicado (`applied`), los errores y la hora.
+3. El Studio lee `status.json`: un cambio sigue pendiente mientras su revisión sea mayor que la aplicada. Las operaciones de WiFi ya aplicadas (con su contraseña) las borra de `settings.json` en cada pedido a `/api/device` y en un ciclo cada 15 segundos, aunque nadie abra el Studio. xiaozhi monta `data/studio` de sólo lectura, así que esa limpieza la hace el Studio.
+
+Si el firmware no tiene una herramienta (una versión vieja), lo pendiente se queda esperando con el aviso de actualizar; si Clawdin dice que no (por ejemplo, borrar una red que no tiene), no se reintenta y queda el mensaje; si no contesta a tiempo, se prueba en la próxima conexión. La personalidad no necesita al aparato: el LLM (`clawdin/llm/provider.py`) la lee de `settings.json` en cada respuesta.
+
 ## Seguridad
 
 - **Token**: `Authorization: Bearer` en todo `/api` (salvo health), comparado en tiempo constante (se comparan los SHA-256 de los dos, así tampoco se filtra el largo). Nunca va en la URL ni en los logs. Un pedido con token equivocado no lee el cuerpo (una subida sin token no escribe nada).
@@ -140,7 +157,7 @@ Límites que vienen de xiaozhi y conviene saber:
 Ya está conectado en `deploy/` (ver [deploy/README.md](../../../deploy/README.md)):
 
 - **Servicio `studio`** en `deploy/docker-compose.yml`: la misma imagen que `xiaozhi` (`clawdin-xiaozhi:local`), con `entrypoint: python -m clawdin.studio_api`, sólo las variables que usa (no recibe las claves de Anthropic ni de Groq), el disco de la imagen de sólo lectura, sin capacidades de Linux y con un healthcheck a `/api/health`.
-- **Volúmenes compartidos**, montados en la misma ruta en los dos contenedores: `studio-data` en `data/studio` (el Studio escribe; xiaozhi lo monta de sólo lectura y el TTS lee la voz de `data/studio/settings.json`) y `ota-bin` en `data/bin` (el Studio publica; el OTA de xiaozhi sirve). El Studio no ve el resto de `data/`, donde está `data/.config.yaml` con `CLAWDIN_AUTH_KEY`.
+- **Volúmenes compartidos**, montados en la misma ruta en los dos contenedores: `studio-data` en `data/studio` (el Studio escribe; xiaozhi lo monta de sólo lectura y el TTS lee la voz de `data/studio/settings.json`), `ota-bin` en `data/bin` (el Studio publica; el OTA de xiaozhi sirve) y `device-state` en `data/device` (xiaozhi escribe `status.json`; el Studio lo monta de sólo lectura). El Studio no ve el resto de `data/`, donde está `data/.config.yaml` con `CLAWDIN_AUTH_KEY`.
 - **La página en la imagen**: `deploy/Dockerfile` copia `studio/index.html`, `favicon.svg`, `css/`, `js/`, `face/` y `vendor/` (esptool-js) a `/opt/clawdin/studio`, y `design/voz/muestras_preset` a `/opt/clawdin/design/voz/muestras_preset` (los defaults de `STUDIO_STATIC_DIR` y `STUDIO_SAMPLES_DIR`).
 - **Caddy** (`deploy/Caddyfile`), todo en `CLAWDIN_DOMAIN`: `/xiaozhi/ota/download/*` sin filtro (`Ota::Upgrade` en `main/ota.cc` baja el firmware sin `Device-Id`), el resto de `/xiaozhi/` con el filtro de `Device-Id`, `/mcp/` 404 y todo lo demás al Studio.
 - **`deploy/.env.example`**: `STUDIO_TOKEN=` (vacío, obligatorio), y `STUDIO_ORIGIN`, `STUDIO_EXPECTED_OTA_URL` y `STUDIO_TRUSTED_PROXIES` comentados.

@@ -258,6 +258,31 @@ def test_stock_volume_and_brightness_argument_names():
     assert 'Property("brightness", kPropertyTypeInteger, 0, 100)' in tools["self.screen.set_brightness"]
 
 
+@pytest.mark.skipif(not XIAOZHI_FW_MCP.is_file(), reason="no está xiaozhi-esp32 en third_party")
+def test_every_tool_the_studio_sync_calls_exists_with_those_arguments():
+    from clawdin.device_sync.sync import TOOLS, _tool_args
+
+    tools = firmware_tools()
+    for key, name in TOOLS.items():
+        assert name not in PENDING_FIRMWARE_TOOLS
+        assert name in tools, f"device_sync llama a {name} ({key}), que el firmware no registra"
+    expected = {
+        "volume": _tool_args("volume", 50),
+        "brightness": _tool_args("brightness", 50),
+        "drama_mode": _tool_args("drama_mode", True),
+        "night": _tool_args("night", {"enabled": True, "start": 23, "end": 8}),
+        "wifi_add": {"ssid": "", "password": ""},
+        "wifi_remove": {"ssid": ""},
+    }
+    for key, arguments in expected.items():
+        declared = set(re.findall(r'Property\("([a-z_]+)"', tools[TOOLS[key]]))
+        assert declared == set(arguments), f"{TOOLS[key]}: el firmware declara {declared}, el server manda {set(arguments)}"
+    board = BOARD_CC.read_text(encoding="utf-8")
+    for key in ("info", "night", "wifi_add", "wifi_remove"):
+        # Sólo para el server: el LLM no las ve (y no gasta tokens).
+        assert f'AddUserOnlyTool("{TOOLS[key]}"' in board
+
+
 def director_emotions() -> set[str]:
     return set(re.findall(r'Eq\(emotion,\s*"([a-z_]+)"\)', DIRECTOR_CC.read_text(encoding="utf-8")))
 

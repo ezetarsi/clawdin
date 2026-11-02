@@ -868,6 +868,31 @@ TEST(director_night_brightness_and_sounds) {
     CHECK(!h.d.SoundsAllowed());
 }
 
+TEST(director_night_hours_from_the_studio) {
+    Harness h;
+    h.d.SetUserBrightness(80);
+    h.d.SetNightHours(22, 7);
+    CHECK_EQ(h.d.night_start_hour(), 22);
+    CHECK_EQ(h.d.night_end_hour(), 7);
+    h.d.SetLocalTime(100, 22, 0, 0);
+    CHECK(h.d.IsNight());
+    CHECK_EQ(h.d.BrightnessPercent(h.now), 10);
+    h.d.SetLocalTime(100, 7, 0, 0);
+    CHECK(!h.d.IsNight());
+    // Same start and end: no night at all.
+    h.d.SetNightHours(0, 0);
+    h.d.SetLocalTime(100, 3, 0, 0);
+    CHECK(!h.d.IsNight());
+    CHECK_EQ(h.d.BrightnessPercent(h.now), 80);
+    // Daytime range and out-of-range hours (clamped to 0-23).
+    h.d.SetNightHours(13, 15);
+    h.d.SetLocalTime(100, 14, 0, 0);
+    CHECK(h.d.IsNight());
+    h.d.SetNightHours(-5, 99);
+    CHECK_EQ(h.d.night_start_hour(), 0);
+    CHECK_EQ(h.d.night_end_hour(), 23);
+}
+
 TEST(director_pomodoro) {
     Harness h;
     h.d.StartPomodoro(h.now);

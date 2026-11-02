@@ -8,6 +8,7 @@ Ninguna clave va escrita en archivos: el token sale de ``STUDIO_TOKEN``.
 | ``STUDIO_DATA_DIR`` | Carpeta de datos del Studio (obligatoria) | — |
 | ``STUDIO_SETTINGS_FILE`` | Archivo de ajustes, si no va en la carpeta de datos | ``$STUDIO_DATA_DIR/settings.json`` |
 | ``STUDIO_OTA_BIN_DIR`` | Carpeta ``data/bin`` de xiaozhi-server (lo que ofrece el OTA) | ``$STUDIO_DATA_DIR/../bin`` |
+| ``STUDIO_DEVICE_STATUS_FILE`` | Lo que contó el aparato la última vez que se conectó (lo escribe xiaozhi-server) | ``$STUDIO_DATA_DIR/../device/status.json`` |
 | ``STUDIO_STATIC_DIR`` | La página del Studio | ``<repo>/studio`` |
 | ``STUDIO_SAMPLES_DIR`` | Muestras de voz ya grabadas | ``<repo>/design/voz/muestras_preset`` si existe |
 | ``STUDIO_ORIGIN`` | Orígenes permitidos para CORS, separados por coma | sólo el mismo origen |
@@ -144,6 +145,7 @@ class StudioConfig:
     data_dir: Path
     ota_bin_dir: Optional[Path] = None
     settings_file: Optional[Path] = None
+    device_status_file: Optional[Path] = None
     static_dir: Optional[Path] = None
     samples_dir: Optional[Path] = None
     allowed_origins: Tuple[str, ...] = ()
@@ -194,7 +196,9 @@ class StudioConfig:
             object.__setattr__(self, "ota_bin_dir", self.data_dir.parent / "bin")
         if self.settings_file is None:
             object.__setattr__(self, "settings_file", self.data_dir / SETTINGS_FILE_NAME)
-        for name in ("ota_bin_dir", "settings_file", "static_dir", "samples_dir"):
+        if self.device_status_file is None:
+            object.__setattr__(self, "device_status_file", self.data_dir.parent / "device" / "status.json")
+        for name in ("ota_bin_dir", "settings_file", "device_status_file", "static_dir", "samples_dir"):
             value = getattr(self, name)
             if value is not None:
                 object.__setattr__(self, name, Path(value).resolve())
@@ -261,6 +265,7 @@ class StudioConfig:
             data_dir=Path(data_dir),
             ota_bin_dir=Path(get("STUDIO_OTA_BIN_DIR")) if get("STUDIO_OTA_BIN_DIR") else None,
             settings_file=Path(get(SETTINGS_FILE_ENV)) if get(SETTINGS_FILE_ENV) else None,
+            device_status_file=Path(get("STUDIO_DEVICE_STATUS_FILE")) if get("STUDIO_DEVICE_STATUS_FILE") else None,
             static_dir=static_dir,
             samples_dir=samples_dir,
             allowed_origins=_parse_origins(get("STUDIO_ORIGIN")),

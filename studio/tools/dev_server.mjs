@@ -14,6 +14,9 @@
 //
 // Hablar: /api/voice/ticket y /api/voice/ws son de mentira (tools/dev_voice.mjs):
 // contestan con textos (stt, llm, tts) y sin audio.
+//
+// /api/device es de mentira también: un Clawdin que se conectó hace 20 minutos.
+// Lo que se pide queda pendiente para siempre (acá nunca se conecta).
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -81,7 +84,21 @@ const VOICES = [
 ].map(([id, label, description, file]) => ({ id, label, description, sample_url: `/files/voices/${file}` }));
 
 const store = {
-  settings: { voice_preset: 'timido_tomas', device_name: 'Clawdin' },
+  settings: { voice_preset: 'timido_tomas', personality: { tone: 'normal', talk: 'normal' }, device_name: 'Clawdin' },
+  device: {
+    last_seen: new Date(Date.now() - 20 * 60_000).toISOString(),
+    device_id: 'aa:bb:cc:dd:ee:ff',
+    firmware_version: '0.1.0',
+    battery: { level: 82, charging: false },
+    timezone_offset: -3,
+    settings: { volume: 60, brightness: 70, drama_mode: false, night: { enabled: true, start: 23, end: 8 } },
+    reported: { volume: 60, brightness: 70, drama_mode: false, night: { enabled: true, start: 23, end: 8 } },
+    pending: [],
+    errors: {},
+    missing_tools: [],
+    wifi: { current: 'Casa', signal: 'strong', saved: ['Casa', 'Oficina'], pending: [] },
+    limits: { ssid_bytes: 32, password_min: 8, password_max: 64 },
+  },
   versions: [
     {
       version: '0.1.0',
@@ -161,6 +178,42 @@ async function readForm(req) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const voice = createDevVoice({ authorized, log: (line) => console.log(line) });
 
+let nextRev = 1;
+
+async function deviceApi(req, res, path) {
+  const device = store.device;
+  const body = req.method === 'GET' ? null : await readJson(req).catch(() => undefined);
+  if (body === undefined) return sendJson(res, 400, { error: 'El cuerpo no es un JSON válido.' });
+  const pend = (key) => {
+    if (!device.pending.includes(key)) device.pending.push(key);
+  };
+  if (path === '/api/device' && req.method === 'GET') return sendJson(res, 200, device);
+  if (path === '/api/device' && req.method === 'PUT') {
+    for (const [key, value] of Object.entries(body ?? {})) {
+      if (!(key in device.settings)) return sendJson(res, 400, { error: `No conozco ${key}.` });
+      device.settings[key] = value;
+      pend(key);
+    }
+    return sendJson(res, 200, device);
+  }
+  if (path === '/api/device/reboot' && req.method === 'POST') {
+    if (body?.cancel) device.pending = device.pending.filter((k) => k !== 'reboot');
+    else pend('reboot');
+    return sendJson(res, 200, device);
+  }
+  if (path === '/api/device/wifi' && req.method === 'POST') {
+    const ops = device.wifi.pending;
+    if (body?.op === 'cancel') device.wifi.pending = ops.filter((op) => op.id !== body.id);
+    else if (body?.op === 'add' || body?.op === 'remove') {
+      if (!body.ssid) return sendJson(res, 400, { error: 'Falta el nombre de la red.' });
+      // La contraseña no se guarda ni se devuelve (como la API de verdad).
+      device.wifi.pending = [...ops.filter((op) => op.ssid !== body.ssid), { id: nextRev++, op: body.op, ssid: body.ssid }];
+    } else return sendJson(res, 400, { error: 'op tiene que ser add, remove o cancel.' });
+    return sendJson(res, 200, device);
+  }
+  return sendJson(res, 404, { error: 'No existe.' });
+}
+
 async function api(req, res, path) {
   if (DELAY_MS) await sleep(DELAY_MS);
   if (path === '/api/health' && req.method === 'GET') return sendJson(res, 200, { status: 'ok', version: 'dev' });
@@ -179,6 +232,7 @@ async function api(req, res, path) {
       return sendJson(res, 200, store.settings);
     }
   }
+  if (path.startsWith('/api/device')) return deviceApi(req, res, path);
   if (path === '/api/voices' && req.method === 'GET') return sendJson(res, 200, VOICES);
   if (path === '/api/firmware/versions' && req.method === 'GET') return sendJson(res, 200, store.versions);
   if (path === '/api/firmware/ota-target' && req.method === 'GET') {

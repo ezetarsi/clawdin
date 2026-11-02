@@ -46,6 +46,9 @@ def test_install_copies_the_bridges_and_patches_intents(tree, capsys):
     assert HOOK_MARK in handler
     compile(handler, "intentHandler.py", "exec")
     assert (tree / "core" / "handle" / "intentHandler.py.clawdin-orig").is_file()
+    hello = (tree / "core" / "handle" / "helloHandle.py").read_text(encoding="utf-8")
+    assert "# >>> clawdin-device-sync" in hello and "on_device_hello(conn)" in hello
+    compile(hello, "helloHandle.py", "exec")
     assert run([tree, "--check"]) == 0
     assert "Clawdin instalado." in capsys.readouterr().out
 
@@ -87,6 +90,13 @@ def test_check_detects_stale_bridge_and_missing_patch(tree, capsys):
     capsys.readouterr()
     assert run([tree, "--check"]) == 1
     assert "intents" in capsys.readouterr().out
+    run([tree])
+    from clawdin.device_sync import hello_patch
+
+    assert hello_patch.main([str(tree), "--revert"]) == 0
+    capsys.readouterr()
+    assert run([tree, "--check"]) == 1
+    assert "device_sync" in capsys.readouterr().out
 
 
 def test_dry_run_writes_nothing(tree, capsys):
