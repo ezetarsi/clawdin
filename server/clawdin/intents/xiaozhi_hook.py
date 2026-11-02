@@ -44,6 +44,10 @@ _py_logger = logging.getLogger(TAG)
 _ENGINES: dict[str, ClawdinIntents] = {}
 _BACKGROUND: set[asyncio.Task] = set()
 
+# With enable_greeting, xiaozhi-server 0.9.7 answers the wake word by chatting
+# this fixed text (listenMessageHandler.py); the hook catches it before the LLM.
+WAKE_GREETING_TEXT = "嘿，你好呀"
+
 
 def get_engine(server_config: dict) -> ClawdinIntents:
     """One engine per distinct ``clawdin_intents`` section (weather cache is shared)."""
@@ -290,6 +294,17 @@ async def run_deferred(
     return await execute_result(conn, text, built, bridge, config, turn_id)
 
 
+async def answer_wake_word(conn: Any, config: IntentsConfig, bridge: XiaozhiBridge) -> bool:
+    """Says wake_reply ("¿Eze?") and leaves the device listening, or stays quiet."""
+    if not config.wake_reply:
+        await bridge.finish_silent(conn)
+        return True
+    bridge.log(conn, "info", f"palabra de activación: {config.wake_reply!r}")
+    bridge.new_turn(conn)
+    bridge.speak(conn, config.wake_reply)
+    return True
+
+
 async def handle_clawdin_intent(
     conn: Any,
     text: str,
@@ -302,6 +317,8 @@ async def handle_clawdin_intent(
         engine = engine or get_engine(getattr(conn, "config", None) or {})
         if not engine.config.enabled:
             return False
+        if text.strip() == WAKE_GREETING_TEXT:
+            return await answer_wake_word(conn, engine.config, bridge)
         result = await engine.handle(text, get_session(conn), defer_network=True)
     except Exception as exc:  # never break the conversation: fall back to the LLM
         bridge.log(conn, "error", f"clawdin intents falló, sigue el LLM: {exc}")

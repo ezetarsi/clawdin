@@ -51,13 +51,16 @@ log:
 delete_audio: true
 # Segundos sin voz antes de cortar la sesión.
 close_connection_no_voice_time: 120
-# La palabra de activación del aparato ("Hola Clawdin", MultiNet en inglés:
-# ver firmware/clawdin/README.md) llega como texto; el server le saca espacios
-# y signos. Con el saludo de fábrica contestaría con frases y audios en chino;
-# así el aparato se despierta y escucha, sin decir nada (modo oficina). Si el
-# texto no está en esta lista, el server se lo pasa a Claude como pregunta.
-# "你好小智" queda para un firmware viejo con la palabra de fábrica.
-enable_greeting: false
+# La palabra de activación del aparato ("Hola Claudín" o "Claudito", MultiNet
+# en inglés: ver firmware/clawdin/README.md) llega como texto ("Hola Clawdin");
+# el server le saca espacios y signos. Si el texto no está en esta lista, el
+# server se lo pasa a Claude como pregunta. "你好小智" queda para un firmware
+# viejo con la palabra de fábrica.
+# Con enable_greeting, el server le "dice" a Claude un saludo fijo en chino;
+# los intents de Clawdin lo atajan y contestan clawdin_intents.wake_reply
+# ("¿Eze?"), sin LLM, y el aparato queda escuchando. Con wake_reply vacío, se
+# despierta callado (modo oficina).
+enable_greeting: true
 wakeup_words:
   - "HolaClawdin"
   - "你好小智"
@@ -183,6 +186,8 @@ clawdin_intents:
   pomodoro_default_minutes: 25
   pomodoro_max_minutes: 120
   stop_closes_session: true
+  # Lo que dice al despertarse, antes de escuchar (vacío: nada).
+  wake_reply: ${CLAWDIN_WAKE_REPLY:-¿Eze?}
   # Timers, alarmas y silenciar el micrófono todavía no existen en
   # el firmware: si se piden, Clawdin dice "Uy, eso todavía no lo sé hacer"
   # (no inventa ni gasta tokens). Se pueden apagar acá para que esas frases

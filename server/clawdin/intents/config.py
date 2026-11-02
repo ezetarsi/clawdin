@@ -83,6 +83,9 @@ class IntentsConfig:
     device_tool_timeout_s: float = 5.0
     record_in_dialogue: bool = True  # keep Q/A in the LLM history for context
     pending_ttl_s: float = 30.0  # how long "¿de cuánto tiempo?" waits for an answer
+    # Said right after the wake word (needs enable_greeting: true), then it listens.
+    # Empty: wakes up in silence.
+    wake_reply: str = ""
     disabled_intents: list[str] = field(default_factory=list)
     tool_names: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_TOOL_NAMES))
 

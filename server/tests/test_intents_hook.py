@@ -344,6 +344,24 @@ def test_disabled_by_config():
     assert handled is False
 
 
+def test_wake_word_greeting_says_the_wake_reply_and_listens():
+    bridge = FakeBridge()
+    conn = SimpleConn({"clawdin_intents": {"wake_reply": "¿Eze?"}})
+    handled, _ = handle(xiaozhi_hook.WAKE_GREETING_TEXT, bridge, conn=conn, engine=None)
+    assert handled is True
+    # Sin transcripción, sin historial y sin cerrar: dice "¿Eze?" y queda escuchando.
+    assert bridge.kinds() == ["new_turn", "speak"]
+    assert bridge.spoken() == ["¿Eze?"]
+    assert conn.close_after_chat is False
+
+
+def test_wake_word_greeting_without_reply_stays_quiet():
+    bridge = FakeBridge()
+    handled, _ = handle("嘿，你好呀", bridge, conn=SimpleConn({"clawdin_intents": {"wake_reply": ""}}))
+    assert handled is True
+    assert bridge.kinds() == ["finish_silent"]
+
+
 def test_session_state_lives_on_the_connection():
     bridge = FakeBridge()
     conn = SimpleConn()

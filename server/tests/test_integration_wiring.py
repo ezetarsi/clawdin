@@ -91,7 +91,11 @@ def test_real_loader_reads_the_generated_config(installed_tree):
     assert config["selected_module"]["Intent"] == "function_call"
     assert config["Intent"]["function_call"]["functions"] == []
     assert config["server"]["timezone_offset"] * 60 == -180  # lo que el OTA le manda al firmware
-    assert config["enable_greeting"] is False and config["end_prompt"]["enable"] is False
+    # El saludo de fábrica (en chino) lo atajan los intents: dicen wake_reply.
+    assert config["enable_greeting"] is True and config["enable_wakeup_words_response_cache"] is False
+    assert config["clawdin_intents"]["wake_reply"] == "¿Eze?"
+    assert config["wakeup_words"] == ["HolaClawdin", "你好小智"]
+    assert config["end_prompt"]["enable"] is False
     assert config["exit_commands"] == []
     # Las claves de las APIs quedan como ${VARIABLE}: el archivo no tiene secretos.
     assert config["LLM"]["ClawdinClaude"]["api_key"] == "${ANTHROPIC_API_KEY}"
